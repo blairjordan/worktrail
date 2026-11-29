@@ -41,7 +41,11 @@ Worktrail has one authoritative server per installation. Projects and agents con
 4. Open the consumer checkout in a fresh harness session. Approve project trust and the Worktrail connection, authenticate to the stated origin, and authorize the intended workspace. Give the agent a distinct name per harness and machine. Opening the grant is a human action. For a read-only connection check, invoke the MCP `brief` tool with the selected workspace and verify the workspace in its reply. Leave the cursor untouched. If it fails, report the failing layer and keep using the same server. [Project files and troubleshooting](docs/agents.md)
 5. Preserve existing project instructions. Review the diff and tell the user which secret-free binding, MCP config and instruction files to commit so subsequent clones inherit setup. Record whether the new session actually read a briefing. If it needs a restart, trust or authorization, identify that remaining action.
 
+For automatic startup briefings in a local Codex CLI checkout, add `--hooks=true` to connect, sign in to the `codex` CLI profile, then review the generated command in `/hooks` and start a fresh session. Read the startup brief before working. If the hook is unavailable, use MCP. [Session hooks](docs/agents.md#optional-session-hooks)
+
 ## Changing Worktrail itself
+
+The project owner prefers Astra 6.2 for planning, implementation and review when the model can be selected.
 
 Start with the [state boundary decision](docs/decisions/0001-state-boundary.md) and [engineering guide](docs/engineering.md). Trace the closest existing command from its public entry point to storage and back before changing it.
 
