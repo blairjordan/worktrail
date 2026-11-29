@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -98,6 +99,32 @@ func decode[T any](t *testing.T, response *httptest.ResponseRecorder) T {
 	return value
 }
 
+// returnURL reads the client callback from the page served after a consent
+// decision. The page must navigate by both meta refresh and link, and must not
+// redirect: a 303 from the form POST would be limited by form-action.
+func returnURL(t *testing.T, response *httptest.ResponseRecorder) *url.URL {
+	t.Helper()
+	checkStatus(t, response, http.StatusOK)
+	if response.Header().Get("Location") != "" {
+		t.Fatal("consent decision redirected instead of rendering a return page")
+	}
+	body := response.Body.String()
+	link := regexp.MustCompile(`id="return" href="([^"]+)"`).FindStringSubmatch(body)
+	if len(link) != 2 {
+		t.Fatalf("return link missing: %s", body)
+	}
+	target := html.UnescapeString(link[1])
+	refresh := regexp.MustCompile(`http-equiv="refresh" content="0;url=([^"]+)"`).FindStringSubmatch(body)
+	if len(refresh) != 2 || html.UnescapeString(refresh[1]) != target {
+		t.Fatalf("meta refresh does not match return link: %s", body)
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
 func checkFailure(t *testing.T, response *httptest.ResponseRecorder, want string) {
 	t.Helper()
 	checkStatus(t, response, http.StatusBadRequest)
@@ -172,17 +199,16 @@ func TestAuthorizationCodeAndGrantBinding(t *testing.T) {
 	approval.Set("workspace", "not-a-member")
 	checkStatus(t, f.post("/authorize", approval), http.StatusForbidden)
 	approval.Set("workspace", "personal")
-	approved := f.post("/authorize", approval)
-	checkStatus(t, approved, http.StatusSeeOther)
-	location, err := url.Parse(approved.Header().Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	location := returnURL(t, f.post("/authorize", approval))
 	if location.Host != "127.0.0.1:8765" || location.Query().Get("state") != "client-state" || location.Query().Get("iss") != f.server.issuer {
 		t.Fatalf("invalid callback %s", location)
 	}
 	code := location.Query().Get("code")
-	checkFailure(t, f.post("/authorize", approval), "invalid_request")
+	again := f.post("/authorize", approval)
+	checkStatus(t, again, http.StatusBadRequest)
+	if !strings.Contains(again.Body.String(), "already been answered") || strings.Contains(again.Body.String(), "code=") {
+		t.Fatalf("repeated approval was not explained or leaked a code: %s", again.Body)
+	}
 	exchange := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {strings.Repeat("b", 43)},
 		"client_id": {client.ID}, "redirect_uri": {redirect}, "resource": {resource},
@@ -492,13 +518,11 @@ func TestNativeLoopbackAuthorizationBindsTheEphemeralRedirect(t *testing.T) {
 	if len(match) != 2 {
 		t.Fatal("missing consent request")
 	}
-	approved := f.post("/authorize", url.Values{
+	location := returnURL(t, f.post("/authorize", url.Values{
 		"request": {match[1]}, "csrf": {"test-csrf"}, "action": {"approve"},
 		"agent_name": {"Native"}, "scope": {"state:read"}, "workspace": {"personal"},
-	})
-	checkStatus(t, approved, http.StatusSeeOther)
-	location, err := url.Parse(approved.Header().Get("Location"))
-	if err != nil || location.Host != "127.0.0.1:8766" || location.Path != "/callback" || location.Query().Get("mode") != "oauth" {
+	}))
+	if location.Host != "127.0.0.1:8766" || location.Path != "/callback" || location.Query().Get("mode") != "oauth" {
 		t.Fatal("callback did not preserve the authorized dynamic URI")
 	}
 	exchange := url.Values{

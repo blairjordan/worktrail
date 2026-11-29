@@ -54,6 +54,31 @@ var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype htm
 <button name="action" value="deny" formnovalidate>Deny</button></p>
 </form></main></html>`))
 
+// returnTemplate hands the browser back to the client after a consent decision.
+// A 303 from the form POST would make browsers apply form-action to every hop of
+// the client's own redirect chain (for example www.cursor.com -> cursor.com) and
+// silently drop the navigation. A meta refresh and a link are ordinary
+// navigations, so they are not limited by form-action, and the person sees the
+// outcome instead of an unchanged form they may submit again.
+var returnTemplate = template.Must(template.New("return").Parse(`<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+{{if .URL}}<meta http-equiv="refresh" content="0;url={{.URL}}">{{end}}
+<title>{{.Title}} · Worktrail</title>
+<main><h1>{{.Title}}</h1>
+<p>{{.Message}}</p>
+{{if .URL}}<p><a id="return" href="{{.URL}}">Continue to {{.Host}}</a></p>
+<p>You can close this tab once {{.Host}} has opened.</p>{{end}}
+</main></html>`))
+
+type returnPage struct {
+	Title, Message, URL, Host string
+}
+
+func renderReturn(w http.ResponseWriter, status int, page returnPage) {
+	w.WriteHeader(status)
+	_ = returnTemplate.Execute(w, page)
+}
+
 const browserCSP = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 
 func securePage(w http.ResponseWriter) {
@@ -188,9 +213,6 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, "server_error")
 		return
 	}
-	redirect, _ := url.Parse(a.Redirect)
-	// Some browsers apply form-action to the OAuth redirect after the POST.
-	w.Header().Set("Content-Security-Policy", browserCSP+" "+redirect.Scheme+"://"+redirect.Host)
 	source := client.Source
 	if strings.HasPrefix(client.ID, "https://") {
 		source = client.ID
@@ -223,11 +245,40 @@ func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, p identit
 	_ = consentTemplate.Execute(w, page)
 }
 
+// callback redirects a GET /authorize request that fails validation. No form
+// was submitted, so form-action does not apply to the redirect.
 func (s *Server) callback(w http.ResponseWriter, r *http.Request, redirect, state, code, failure string) {
-	u, err := url.Parse(redirect)
+	u, err := s.callbackURL(redirect, state, code, failure)
 	if err != nil {
 		oauthError(w, "server_error")
 		return
+	}
+	http.Redirect(w, r, u.String(), http.StatusSeeOther)
+}
+
+// returnToClient answers a submitted consent form with a page that navigates
+// to the client callback. See returnTemplate.
+func (s *Server) returnToClient(w http.ResponseWriter, redirect, state, code, failure string) {
+	u, err := s.callbackURL(redirect, state, code, failure)
+	if err != nil {
+		oauthError(w, "server_error")
+		return
+	}
+	page := returnPage{
+		Title: "Approved", URL: u.String(), Host: u.Host,
+		Message: "Worktrail approved this client. Returning you to it now.",
+	}
+	if failure != "" {
+		page.Title = "Denied"
+		page.Message = "You denied this client access to Worktrail. Returning you to it now."
+	}
+	renderReturn(w, http.StatusOK, page)
+}
+
+func (s *Server) callbackURL(redirect, state, code, failure string) (*url.URL, error) {
+	u, err := url.Parse(redirect)
+	if err != nil {
+		return nil, err
 	}
 	q := u.Query()
 	q.Del("code")
@@ -244,7 +295,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request, redirect, stat
 		q.Set("state", state)
 	}
 	u.RawQuery = q.Encode()
-	http.Redirect(w, r, u.String(), http.StatusSeeOther)
+	return u, nil
 }
 
 type approval struct {
@@ -302,7 +353,12 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		digest(f.Get("request")), p.ID, s.now().Unix()).
 		Scan(&a.User, &a.Client, &a.Redirect, &a.Resource, &a.Scopes, &a.Challenge, &a.State, &a.RefreshAllowed)
 	if errors.Is(err, sql.ErrNoRows) {
-		oauthError(w, "invalid_request")
+		// Usually a second click on Approve or Deny after the first one already
+		// succeeded, or a consent page left open past its expiry.
+		renderReturn(w, http.StatusBadRequest, returnPage{
+			Title:   "This request was already used",
+			Message: "This approval request has already been answered or has expired. If you just approved it, return to your client; there is nothing more to do here. Otherwise, start the connection again from your client to get a new request.",
+		})
 		return
 	}
 	if err != nil {
@@ -314,7 +370,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, "server_error")
 			return
 		}
-		s.callback(w, r, a.Redirect, a.State, "", "access_denied")
+		s.returnToClient(w, a.Redirect, a.State, "", "access_denied")
 		return
 	}
 	grant, ok := submittedApproval(f, a.Scopes)
@@ -340,7 +396,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, "server_error")
 		return
 	}
-	s.callback(w, r, a.Redirect, a.State, code, "")
+	s.returnToClient(w, a.Redirect, a.State, code, "")
 }
 
 func (s *Server) createFamily(ctx context.Context, tx *sql.Tx, user, client, resource string, refreshAllowed int, expires int64, a approval) (string, error) {

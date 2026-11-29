@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -250,8 +251,12 @@ func TestPasskeyOAuthAndSharedWorkspace(t *testing.T) {
 		reply := browser.form("/authorize", url.Values{
 			"request": {hiddenValue(t, consent, "request")}, "csrf": {hiddenValue(t, consent, "csrf")},
 			"agent_name": {name}, "action": {"approve"}, "workspace": {"personal"}, "scope": scopes,
-		}, sameOrigin, http.StatusSeeOther)
-		result, err := url.Parse(reply.Header().Get("Location"))
+		}, sameOrigin, http.StatusOK)
+		link := regexp.MustCompile(`id="return" href="([^"]+)"`).FindStringSubmatch(reply.Body.String())
+		if len(link) != 2 {
+			t.Fatal("consent approval did not render a return link")
+		}
+		result, err := url.Parse(html.UnescapeString(link[1]))
 		if err != nil || result.Scheme+"://"+result.Host+result.Path != callback {
 			t.Fatal("invalid OAuth callback")
 		}
