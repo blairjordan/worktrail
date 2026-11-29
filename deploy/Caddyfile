@@ -1,0 +1,3 @@
+{$WORKTRAIL_HOST} {
+	reverse_proxy worktrail:8472
+}

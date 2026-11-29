@@ -1,0 +1,29 @@
+name: worktrail-shared
+services:
+  worktrail:
+    build:
+      context: ..
+    command: ["serve", "--listen", "0.0.0.0:8472", "--public-url", "https://${WORKTRAIL_HOST:?set WORKTRAIL_HOST to your DNS hostname}", "--data", "/data"]
+    restart: unless-stopped
+    volumes:
+      - workspace:/data
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      WORKTRAIL_HOST: ${WORKTRAIL_HOST:?set WORKTRAIL_HOST to your DNS hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+    depends_on:
+      - worktrail
+volumes:
+  workspace:
+    external: true
+    name: ${WORKTRAIL_VOLUME:-worktrail-shared-data}
+  certificates:
+  caddy_config:
