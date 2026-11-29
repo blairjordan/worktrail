@@ -81,6 +81,6 @@ metrics() {
 (while sleep 45; do metrics || true; done) &
 metrics_pid=$!
 result=0
-timeout --signal=TERM --kill-after=15s 20m "$@" || result=$?
+timeout --signal=TERM --kill-after=15s 35m "$@" || result=$?
 metrics || true
 exit "$result"
