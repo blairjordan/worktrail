@@ -1,0 +1,32 @@
+# All relative paths resolve beside deploy/compose.yaml, the first Compose file.
+services:
+  caddy:
+    ports: !reset []
+    volumes:
+      - ${WORKTRAIL_TEST_DIR:?}/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      default:
+        aliases: [trail.example.test]
+  client:
+    build:
+      context: ..
+      dockerfile: tests/Dockerfile
+    shm_size: 1gb
+    volumes:
+      - ${WORKTRAIL_TEST_DIR:?}:/fixture:ro
+    environment:
+      WORKTRAIL_TEST_ORIGIN: https://trail.example.test
+      SSL_CERT_FILE: /fixture/root.crt
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -p "$$HOME/.pki/nssdb"
+        certutil -d "sql:$$HOME/.pki/nssdb" -N --empty-password
+        certutil -d "sql:$$HOME/.pki/nssdb" -A -t 'C,,' -n worktrail-test -i /fixture/root.crt
+        bin/worktrail connect --dir /tmp --harness codex --server "$$WORKTRAIL_TEST_ORIGIN" --workspace personal
+        bin/worktrail connect --dir /tmp --check
+        python tests/browser_flow.py
+networks:
+  default:
+    internal: true

@@ -14,7 +14,7 @@ import urllib.request
 
 from playwright.sync_api import expect, sync_playwright
 
-ORIGIN = "http://localhost:8472"
+ORIGIN = os.environ.get("WORKTRAIL_TEST_ORIGIN", "http://localhost:8472")
 RESOURCE = ORIGIN + "/mcp"
 CALLBACK = ORIGIN + "/test-callback"
 
@@ -156,6 +156,12 @@ def exercise(page, setup):
 
 
 def main():
+    if os.environ.get("WORKTRAIL_TEST_ORIGIN"):
+        setup = Path("/fixture/setup").read_text().strip()
+        assert setup.startswith(ORIGIN + "/"), "bootstrap URL must use the advertised origin"
+        with sync_playwright() as playwright, playwright.chromium.launch() as browser:
+            exercise(browser.new_page(), setup)
+        return
     with tempfile.TemporaryDirectory() as data:
         binary = Path("bin/worktrail").resolve()
         proc = subprocess.Popen([binary, "serve", "--data", data],
