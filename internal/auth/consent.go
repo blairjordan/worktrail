@@ -322,7 +322,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Choose permitted workspaces, scopes and an agent name.", http.StatusBadRequest)
 		return
 	}
-	family, err := s.createFamily(ctx, tx, a.User, a.Client, a.Resource, a.RefreshAllowed, grant)
+	family, err := s.createFamily(ctx, tx, a.User, a.Client, a.Resource, a.RefreshAllowed, s.now().Add(refreshTTL).Unix(), grant)
 	if errors.Is(err, ErrForbidden) {
 		http.Error(w, "The selected scopes require permission in every chosen workspace.", http.StatusForbidden)
 		return
@@ -343,7 +343,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 	s.callback(w, r, a.Redirect, a.State, code, "")
 }
 
-func (s *Server) createFamily(ctx context.Context, tx *sql.Tx, user, client, resource string, refreshAllowed int, a approval) (string, error) {
+func (s *Server) createFamily(ctx context.Context, tx *sql.Tx, user, client, resource string, refreshAllowed int, expires int64, a approval) (string, error) {
 	agent, err := randomValue("ag_")
 	if err != nil {
 		return "", err
@@ -359,7 +359,7 @@ func (s *Server) createFamily(ctx context.Context, tx *sql.Tx, user, client, res
 	}
 	if _, err := tx.ExecContext(ctx, s.sql(`INSERT INTO qw_oauth_families
 		(id,agent_id,client_id,resource,scopes,expires,refresh_allowed) VALUES (?,?,?,?,?,?,?)`),
-		family, agent, client, resource, a.Scopes, s.now().Add(refreshTTL).Unix(), refreshAllowed); err != nil {
+		family, agent, client, resource, a.Scopes, expires, refreshAllowed); err != nil {
 		return "", err
 	}
 	for _, workspace := range a.Workspaces {

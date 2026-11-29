@@ -21,7 +21,7 @@ import (
 )
 
 type fakeIdentity struct {
-	id string
+	id    string
 	owner bool
 }
 
@@ -34,11 +34,11 @@ func (f fakeIdentity) CheckCSRF(r *http.Request) bool {
 }
 
 type fixture struct {
-	t *testing.T
-	db *sql.DB
+	t      *testing.T
+	db     *sql.DB
 	server *Server
-	mux *http.ServeMux
-	now time.Time
+	mux    *http.ServeMux
+	now    time.Time
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -232,10 +232,10 @@ func (f *fixture) approveDevice(name string) (tokenResponse, url.Values) {
 	recorded := f.post("/device_authorization", request)
 	checkStatus(f.t, recorded, http.StatusOK)
 	device := decode[struct {
-		Device string `json:"device_code"`
-		User string `json:"user_code"`
+		Device       string `json:"device_code"`
+		User         string `json:"user_code"`
 		Verification string `json:"verification_uri_complete"`
-		Interval int `json:"interval"`
+		Interval     int    `json:"interval"`
 	}](f.t, recorded)
 	if device.Interval != pollInterval {
 		f.t.Fatal("incorrect polling interval")
@@ -245,14 +245,14 @@ func (f *fixture) approveDevice(name string) (tokenResponse, url.Values) {
 		"client_id": {cliClient}, "resource": {f.server.resource},
 	}
 	checkFailure(f.t, f.post("/token", poll), "slow_down")
-	f.now = f.now.Add(10*time.Second)
+	f.now = f.now.Add(10 * time.Second)
 	checkFailure(f.t, f.post("/token", poll), "authorization_pending")
 	checkStatus(f.t, f.request(http.MethodGet, device.Verification, "", ""), http.StatusOK)
 	checkStatus(f.t, f.post("/device", url.Values{
 		"request": {device.User}, "csrf": {"test-csrf"}, "action": {"approve"},
 		"agent_name": {name}, "scope": {"state:read", "state:write"}, "workspace": {"personal"},
 	}), http.StatusOK)
-	f.now = f.now.Add(10*time.Second)
+	f.now = f.now.Add(10 * time.Second)
 	issued := f.post("/token", poll)
 	checkStatus(f.t, issued, http.StatusOK)
 	checkFailure(f.t, f.post("/token", poll), "invalid_grant")
@@ -367,5 +367,89 @@ func TestClientDocumentAddressPolicyAndRedirects(t *testing.T) {
 		if validRedirect(redirect, true) {
 			t.Errorf("unsafe native redirect accepted: %s", redirect)
 		}
+	}
+}
+
+func TestCreateScopedAPIToken(t *testing.T) {
+	f := newFixture(t)
+	f.member("other", "viewer-id", "viewer")
+	f.server.SetIdentity(fakeIdentity{id: "viewer-id"})
+
+	page := f.request(http.MethodGet, "/agents", "", "")
+	checkStatus(t, page, http.StatusOK)
+	if !strings.Contains(page.Body.String(), "Create an API token") ||
+		strings.Contains(page.Body.String(), `name="scope" value="state:write"`) {
+		t.Fatal("viewer did not get a read-only token form")
+	}
+	fields := url.Values{
+		"csrf": {"wrong"}, "action": {"create_token"}, "agent_name": {"CI reader"},
+		"workspace": {"other"}, "scope": {"state:read"},
+	}
+	checkStatus(t, f.post("/agents", fields), http.StatusForbidden)
+	fields.Set("csrf", "test-csrf")
+	fields.Set("workspace", "personal")
+	checkStatus(t, f.post("/agents", fields), http.StatusForbidden)
+	fields.Set("workspace", "other")
+	fields.Set("scope", "state:write")
+	checkStatus(t, f.post("/agents", fields), http.StatusForbidden)
+	fields.Set("scope", "admin")
+	checkStatus(t, f.post("/agents", fields), http.StatusBadRequest)
+	fields.Set("scope", "state:read")
+	fields.Add("workspace", "personal")
+	checkStatus(t, f.post("/agents", fields), http.StatusBadRequest)
+	fields.Set("workspace", "other")
+
+	create := func() string {
+		t.Helper()
+		result := f.post("/agents", fields)
+		checkStatus(t, result, http.StatusOK)
+		if result.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("secret response may be cached")
+		}
+		token := regexp.MustCompile(`id="api-token">(cmn_a_[A-Za-z0-9_-]+)</code>`).
+			FindStringSubmatch(result.Body.String())
+		if len(token) != 2 {
+			t.Fatal("new secret did not appear in the token response")
+		}
+		return token[1]
+	}
+	token := create()
+	agent, err := f.authenticate(token, "other", "state:read")
+	if err != nil {
+		t.Fatalf("could not use API token: %v", err)
+	}
+	if _, err := f.authenticate(token, "personal", "state:read"); !errors.Is(err, ErrForbidden) {
+		t.Fatal("API token gained access to another workspace")
+	}
+	if _, err := f.authenticate(token, "other", "state:write"); !errors.Is(err, ErrForbidden) {
+		t.Fatal("viewer API token gained write access")
+	}
+	var tokenExpiry, familyExpiry int64
+	var refreshed int
+	err = f.db.QueryRow(`SELECT t.expires,f.expires,f.refresh_allowed FROM qw_oauth_tokens t
+		JOIN qw_oauth_families f ON f.id=t.family WHERE t.hash=? AND t.kind='access'`, digest(token)).
+		Scan(&tokenExpiry, &familyExpiry, &refreshed)
+	wantExpiry := f.now.Add(apiTokenTTL).Unix()
+	if err != nil || tokenExpiry != wantExpiry || familyExpiry != wantExpiry || refreshed != 0 {
+		t.Fatalf("invalid persisted credential lifetime: %v", err)
+	}
+	page = f.request(http.MethodGet, "/agents", "", "")
+	checkStatus(t, page, http.StatusOK)
+	if strings.Contains(page.Body.String(), token) {
+		t.Fatal("management page displayed the original secret again")
+	}
+	checkStatus(t, f.post("/agents", url.Values{
+		"csrf": {"test-csrf"}, "action": {"revoke"}, "agent_id": {agent},
+	}), http.StatusSeeOther)
+	if _, err := f.authenticate(token, "other", "state:read"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("agent revocation did not revoke the API token")
+	}
+	next := create()
+	if next == token {
+		t.Fatal("repeated creation did not issue a unique token")
+	}
+	f.now = f.now.Add(apiTokenTTL)
+	if _, err := f.authenticate(next, "other", "state:read"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("API token remained usable at its deadline")
 	}
 }

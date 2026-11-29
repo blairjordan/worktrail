@@ -236,16 +236,34 @@ var agentsTemplate = template.Must(template.New("agents").Parse(`<!doctype html>
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Workspace name <input name="workspace" maxlength="64" pattern="[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?" required></label>
 <button name="action" value="workspace">Create workspace</button></form>{{end}}
+{{if .Memberships}}
+<h2>Create an API token</h2>
+<p>API tokens expire after seven days. Choose one workspace and the permissions your client needs.</p>
+<form method="post" action="/agents">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><label>Agent name <input name="agent_name" maxlength="100" required></label></p>
+<p><label for="api-token-workspace">Workspace</label>
+<select id="api-token-workspace" name="workspace" required>
+{{range .Memberships}}<option value="{{.Workspace}}">{{.Workspace}} ({{.Role}})</option>{{end}}
+</select></p>
+<fieldset><legend>Permissions</legend>
+{{range .TokenScopes}}<label><input type="checkbox" name="scope" value="{{.Name}}" {{if .Selected}}checked{{end}}> {{.Name}}</label><br>{{end}}
+</fieldset>
+<p><button name="action" value="create_token">Create token</button></p>
+</form>{{end}}
 </main></html>`))
 
 func (s *Server) agentPage(w http.ResponseWriter, r *http.Request) {
 	securePage(w)
 	if r.Method == http.MethodPost {
-		f, p, ok := s.humanForm(w, r)
+		f, p, ok := s.humanForm(w, r, "scope")
 		if !ok {
 			return
 		}
 		switch f.Get("action") {
+		case "create_token":
+			s.createAPIToken(w, r, p.ID, f)
+			return
 		case "revoke":
 			if !validOpaque(f.Get("agent_id"), "ag_") {
 				oauthError(w, "invalid_request")
@@ -303,5 +321,6 @@ func (s *Server) agentPage(w http.ResponseWriter, r *http.Request) {
 		Owner       bool
 		Agents      []Agent
 		Memberships []membership
-	}{p.CSRF, p.Owner, agents, memberships})
+		TokenScopes []choice
+	}{p.CSRF, p.Owner, agents, memberships, apiTokenChoices(memberships)})
 }

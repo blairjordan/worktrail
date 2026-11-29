@@ -222,7 +222,7 @@ func (s *Server) deviceConsent(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Choose permitted workspaces, scopes and an agent name.", http.StatusBadRequest)
 			return
 		}
-		family, err := s.createFamily(ctx, tx, p.ID, client, resource, refreshAllowed, a)
+		family, err := s.createFamily(ctx, tx, p.ID, client, resource, refreshAllowed, s.now().Add(refreshTTL).Unix(), a)
 		if errors.Is(err, ErrForbidden) {
 			http.Error(w, "The selected scopes require permission in every chosen workspace.", http.StatusForbidden)
 			return
