@@ -19,7 +19,7 @@ import (
 // Tools lists the workspace grant scope required for each operation. The caller
 // must check the grant and supply the authenticated workspace and agent IDs.
 var Tools = map[string]string{
-	"brief": "state:read", "ack": "state:read", "decision": "state:read", "events": "state:read", "search": "state:read",
+	"brief": "state:read", "ack": "state:read", "decision": "state:read", "events": "state:read", "event_detail": "state:read", "search": "state:read",
 	"note": "state:write", "decide": "state:write", "task_claim": "state:write", "task_update": "state:write",
 	"intent": "state:write", "message": "state:write", "redact": "admin",
 	"handoff": "handoff:send", "inbox": "handoff:receive", "handoff_respond": "handoff:receive", "handoff_allow": "handoff:receive",
@@ -166,6 +166,8 @@ func (s *Store) Call(ctx context.Context, workspace, agent, tool string, args ma
 		return o.requireRecord("decision", str(args, "decision_id"))
 	case "events":
 		return o.events(integer(args, "after", 0), pageLimit(args))
+	case "event_detail":
+		return o.eventDetail()
 	case "search":
 		return o.search()
 	}

@@ -182,7 +182,12 @@ func (o operation) search() (EventPage, error) {
 	if len(terms) > 64 {
 		return EventPage{}, problem(400, "search query exceeds 64 keywords")
 	}
+	after := integer(o.args, "after", 0)
 	limit := pageLimit(o.args)
+	_, explicitLimit := o.args["limit"]
+	if !explicitLimit {
+		limit = startupBriefLimit
+	}
 	var rows *sql.Rows
 	var err error
 	if o.s.dialect == "sqlite" {
@@ -190,19 +195,36 @@ func (o operation) search() (EventPage, error) {
 			terms[i] = `"` + term + `"*`
 		}
 		match := workspaceMatch(o.workspace) + " AND document : (" + strings.Join(terms, " AND ") + ")"
-		rows, err = o.query(`SELECT `+eventColumns+` FROM qw_state_event WHERE workspace = ? AND redacted_at IS NULL
+		rows, err = o.query(`SELECT `+eventColumns+` FROM qw_state_event WHERE workspace = ? AND seq > ? AND redacted_at IS NULL
 			AND seq IN (SELECT seq FROM qw_state_search WHERE qw_state_search MATCH ?) ORDER BY seq LIMIT ?`,
-			o.workspace, match, limit+1)
+			o.workspace, after, match, limit+1)
 	} else {
 		for i, term := range terms {
 			terms[i] = `'` + term + `':*`
 		}
-		rows, err = o.query(`SELECT `+eventColumns+` FROM qw_state_event WHERE workspace = ? AND redacted_at IS NULL
+		rows, err = o.query(`SELECT `+eventColumns+` FROM qw_state_event WHERE workspace = ? AND seq > ? AND redacted_at IS NULL
 			AND seq IN (SELECT seq FROM qw_state_search WHERE workspace = ? AND document @@ to_tsquery('pg_catalog.simple', ?))
-			ORDER BY seq LIMIT ?`, o.workspace, o.workspace, strings.Join(terms, " & "), limit+1)
+			ORDER BY seq LIMIT ?`, o.workspace, after, o.workspace, strings.Join(terms, " & "), limit+1)
 	}
 	if err != nil {
 		return EventPage{}, err
 	}
-	return readEventPage(rows, 0, limit)
+	page, err := readEventPage(rows, after, limit)
+	if err != nil || explicitLimit {
+		return page, err
+	}
+	result := EventPage{Events: []Event{}, Watermark: after, HasMore: page.HasMore}
+	remaining := startupBriefBytes - jsonSize(result) - 32
+	for _, event := range page.Events {
+		event = summarizeEvent(event)
+		size := jsonSize(event) + 1
+		if size > remaining {
+			result.HasMore = true
+			break
+		}
+		result.Events = append(result.Events, event)
+		result.Watermark = event.Seq
+		remaining -= size
+	}
+	return result, nil
 }

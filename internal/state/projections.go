@@ -34,6 +34,7 @@ type Record struct {
 	ResultMD       string            `json:"result_md,omitempty"`
 	ExpiresAt      *time.Time        `json:"expires_at,omitempty"`
 	Senders        []string          `json:"senders,omitempty"`
+	Truncated      bool              `json:"truncated,omitempty"`
 	RedactedAt     *time.Time        `json:"redacted_at,omitempty"`
 }
 

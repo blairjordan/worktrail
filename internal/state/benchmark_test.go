@@ -39,7 +39,8 @@ func BenchmarkSQLiteWorkspace(b *testing.B) {
 		b.Fatal(err)
 	}
 	searchArgs := map[string]any{"query": "archive rotation", "limit": 25}
-	brief := call(b, s, workspace, "reader", "brief", nil).(Brief)
+	briefArgs := map[string]any{"limit": 50, "token_budget": 8000}
+	brief := call(b, s, workspace, "reader", "brief", briefArgs).(Brief)
 	search := call(b, s, workspace, "reader", "search", searchArgs).(EventPage)
 	if len(brief.Events) != delta || len(brief.Decisions)+len(brief.Tasks)+len(brief.Handoffs) != records || len(search.Events) != 25 || !search.HasMore {
 		b.Fatal("invalid benchmark fixture")
@@ -48,7 +49,7 @@ func BenchmarkSQLiteWorkspace(b *testing.B) {
 	b.Run("Brief", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := s.Call(ctx, workspace, "reader", "brief", nil); err != nil {
+			if _, err := s.Call(ctx, workspace, "reader", "brief", briefArgs); err != nil {
 				b.Fatal(err)
 			}
 		}

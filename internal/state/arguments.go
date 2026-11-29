@@ -22,8 +22,9 @@ type argument struct {
 var arguments = map[string][]argument{
 	"brief":           {{"limit", "int", false}, {"token_budget", "int", false}},
 	"ack":             {{"seq", "int", true}},
+	"event_detail":    {{"event_id", "id", false}, {"seq", "int", false}, {"offset", "int", false}},
 	"events":          {{"after", "int", false}, {"limit", "int", false}},
-	"search":          {{"query", "text", true}, {"limit", "int", false}},
+	"search":          {{"query", "text", true}, {"limit", "int", false}, {"after", "int", false}},
 	"decision":        {{"decision_id", "id", true}},
 	"inbox":           {},
 	"note":            {{"body_md", "text", true}},
@@ -47,7 +48,7 @@ func validateArguments(tool string, args map[string]any) error {
 		}
 	}
 	switch tool {
-	case "brief", "ack", "events", "search", "decision", "inbox":
+	case "brief", "ack", "events", "event_detail", "search", "decision", "inbox":
 	default:
 		allowed["id"] = argument{"id", "ulid", false}
 	}
@@ -65,7 +66,7 @@ func validateArguments(tool string, args map[string]any) error {
 		return problem(400, "invalid or oversized arguments")
 	}
 	switch tool {
-	case "brief", "ack", "events", "search", "decision", "inbox":
+	case "brief", "ack", "events", "event_detail", "search", "decision", "inbox":
 	default:
 		for _, value := range args {
 			if hasSecret(value) {

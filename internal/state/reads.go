@@ -32,7 +32,11 @@ type Brief struct {
 	SnapshotTruncated bool     `json:"snapshot_truncated,omitempty"`
 }
 
-const maxPageSize = 100
+const (
+	maxPageSize       = 100
+	startupBriefBytes = 4096
+	startupBriefLimit = 6
+)
 
 func pageLimit(args map[string]any) int {
 	return int(max(1, min(integer(args, "limit", 50), maxPageSize)))
@@ -101,16 +105,28 @@ func (o operation) brief() (Brief, error) {
 	}
 	result.Watermark, result.LastAckSeq = ack, ack
 	limit := pageLimit(o.args)
+	_, explicitLimit := o.args["limit"]
+	_, explicitBudget := o.args["token_budget"]
+	startup := !explicitLimit && !explicitBudget
+	budget := int(max(256, min(integer(o.args, "token_budget", 8000), 32000))) * 4
+	if startup {
+		limit, budget = startupBriefLimit, startupBriefBytes
+	}
 	page, err := o.events(ack, limit)
 	if err != nil {
 		return result, err
 	}
 	// The token budget is an estimated byte budget. Reserve part of it for the
 	// snapshot and use a metadata placeholder when one event cannot fit alone.
-	budget := int(max(256, min(integer(o.args, "token_budget", 8000), 32000))) * 4
 	remaining := budget - jsonSize(result) - 96
 	for _, event := range page.Events {
+		if startup {
+			event = summarizeEvent(event)
+		}
 		size := jsonSize(event) + 1
+		if startup && len(result.Events) > 0 && remaining-size < budget/2 {
+			break
+		}
 		if size > remaining || size > budget*2/3 {
 			if len(result.Events) > 0 {
 				break
@@ -121,31 +137,66 @@ func (o operation) brief() (Brief, error) {
 		result.Events = append(result.Events, event)
 		result.Watermark = event.Seq
 		remaining -= size
-		if remaining < budget/3 {
+		if remaining < budget/3 || (startup && remaining < budget/2) {
 			break
 		}
 	}
 	result.HasMore = result.Watermark < result.LatestSeq
-	for _, section := range []struct {
+	sections := []struct {
 		lane        string
 		destination *[]Record
+		records     []Record
 	}{
-		{currentDecision, &result.Decisions},
-		{openTask, &result.Tasks},
-		{waitingHandoff, &result.Handoffs},
-	} {
-		records, err := o.currentRecords(section.lane, limit+1)
+		{lane: currentDecision, destination: &result.Decisions},
+		{lane: openTask, destination: &result.Tasks},
+		{lane: waitingHandoff, destination: &result.Handoffs},
+	}
+	if startup {
+		sections[0], sections[2] = sections[2], sections[0]
+	}
+	for index := range sections {
+		section := &sections[index]
+		section.records, err = o.currentRecords(section.lane, limit+1)
 		if err != nil {
 			return result, err
 		}
-		for index, record := range records {
-			size := jsonSize(record) + 1
-			if index == limit || size > remaining {
-				result.SnapshotTruncated = true
-				break
+		if startup && section.lane == waitingHandoff && len(section.records) > limit {
+			section.records, err = o.prioritizeHandoffs(section.records, limit+1)
+			if err != nil {
+				return result, err
 			}
-			*section.destination = append(*section.destination, record)
-			remaining -= size
+		}
+		if len(section.records) > limit {
+			result.SnapshotTruncated = true
+			section.records = section.records[:limit]
+		}
+	}
+	// Interleave categories on startup so a busy decision feed cannot consume
+	// the space for tasks and handoffs. Explicit pages retain their lane order.
+	for pass := 0; pass < limit; pass++ {
+		for _, section := range sections {
+			records := section.records
+			if startup {
+				if pass >= len(records) {
+					continue
+				}
+				records = records[pass : pass+1]
+			}
+			for _, record := range records {
+				if startup {
+					record = summarizeRecord(record)
+				}
+				size := jsonSize(record) + 1
+				if size > remaining {
+					result.SnapshotTruncated = true
+					break
+				}
+				*section.destination = append(*section.destination, record)
+				remaining -= size
+			}
+		}
+		if !startup {
+			break
 		}
 	}
 	_, err = o.exec(`INSERT INTO qw_state_cursor (workspace, agent, last_seen, last_ack, last_brief) VALUES (?, ?, ?, ?, ?)
@@ -163,6 +214,34 @@ func (o operation) currentRecords(lane string, limit int) ([]Record, error) {
 			o.workspace, o.now.UnixMilli(), limit)
 	}
 	return o.selectRecords(selectRecordDocuments+` AND lane = ?`+recordOrder, o.workspace, lane, limit)
+}
+
+// A busy workspace may have more waiting handoffs than a startup page.
+// Prefer this reader's newest pending work, then broadcasts, then other visible records.
+func (o operation) prioritizeHandoffs(recent []Record, limit int) ([]Record, error) {
+	result := make([]Record, 0, limit)
+	seen := make(map[string]bool, limit)
+	add := func(records []Record) {
+		for _, record := range records {
+			if !seen[record.ID] && len(result) < limit {
+				result = append(result, record)
+				seen[record.ID] = true
+			}
+		}
+	}
+	for _, recipient := range []string{o.agent, "any"} {
+		records, err := o.selectRecords(selectRecordDocuments+` AND lane = 'waiting_handoff' AND recipient = ? AND available_until > ?`+recordOrder,
+			o.workspace, recipient, o.now.UnixMilli(), limit)
+		if err != nil {
+			return nil, err
+		}
+		add(records)
+		if len(result) == limit {
+			return result, nil
+		}
+	}
+	add(recent)
+	return result, nil
 }
 
 func (o operation) inbox() ([]Record, error) {
