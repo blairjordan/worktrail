@@ -52,6 +52,8 @@ def acquire(page, client, agent, scope="state:read state:write"):
     page.goto(ORIGIN + "/authorize?" + urllib.parse.urlencode(fields))
     page.get_by_label("Agent name").fill(agent)
     page.get_by_label("personal", exact=True).check()
+    if "admin" in scope.split():
+        page.get_by_label("admin", exact=True).check()
     page.get_by_role("button", name="Approve").click()
     page.wait_for_url("**/test-callback?**")
     reply = urllib.parse.parse_qs(urllib.parse.urlsplit(page.url).query)
@@ -61,7 +63,7 @@ def acquire(page, client, agent, scope="state:read state:write"):
     return tokens["access_token"]
 
 
-def exercise_board(page, writer):
+def exercise_board(page, writer, admin):
     # Simulate a host's document.modelContext registry. The board, network,
     # OAuth grants, tool callbacks and human review below are real.
     page.add_init_script("""(() => {
@@ -136,7 +138,8 @@ def exercise_board(page, writer):
     assert title in site_brief and len(site_brief) <= 4800
     assert title in preview and context in preview and "personal" in preview
     assert len(preview) <= 4800 and writer not in preview
-    page.get_by_role("button", name="Copy handoff excerpt").click()
+    with page.expect_request(lambda req: req.url.endswith("/v1/tools/brief") and req.post_data_json["arguments"] == {}):
+        page.get_by_role("button", name="Copy handoff excerpt").click()
     expect(page.locator("#excerpt-status")).to_have_text("Copied.")
     assert page.evaluate("navigator.clipboard.readText()") == preview
     page.get_by_role("button", name="Activity", exact=True).click()
@@ -162,17 +165,28 @@ def exercise_board(page, writer):
     # Older addressed work must survive a flood of more recent, unrelated handoffs.
     board_agent = next(item["from_agent"] for item in other["handoffs"] if item["title"] == title)
     for i in range(9):
-        personal_call(writer, "handoff", {"to_agent": board_agent if i < 2 else before["agent"],
+        routed_event = personal_call(writer, "handoff", {"to_agent": board_agent if i < 2 else before["agent"],
             "title": f"Routed work {i}", "context_md": f"Verify fixture {i}."})
     routed = page.evaluate("savedBriefTool.execute({})")
     assert len(routed) <= 4800
     handoffs = [line for line in routed.splitlines() if line.startswith("Handoffs #")]
     assert "Routed work 1" in handoffs[0]
     page.get_by_role("button", name="Handoffs", exact=True).click()
-    toggle = page.get_by_text("Copy context to a client without Worktrail", exact=True)
-    toggle.click()  # Close the original preview, then request a fresh one.
-    toggle.click()
-    expect(page.get_by_label("Workspace handoff excerpt")).to_have_value(re.compile("Routed work 1"))
+    excerpt = page.get_by_label("Workspace handoff excerpt")
+    expect(excerpt).to_have_value(re.compile(f"sequence {routed_event['seq']}\n"))
+    assert "Routed work 1" in excerpt.input_value()
+    assert page.evaluate("navigator.clipboard.readText()") == preview
+    page.get_by_role("button", name="Copy handoff excerpt").click()
+    expect(page.locator("#excerpt-status")).to_have_text("Copied.")
+    assert "Routed work 1" in page.evaluate("navigator.clipboard.readText()")
+    sensitive = personal_call(writer, "note", {"body_md": "Obsolete private fixture."})
+    expect(excerpt).to_have_value(re.compile(re.escape(sensitive["body_md"])))
+    redaction = personal_call(admin, "redact", {"event_id": sensitive["id"]})
+    expect(excerpt).to_have_value(re.compile(f"sequence {redaction['seq']}\n"))
+    assert sensitive["body_md"] not in excerpt.input_value()
+    page.get_by_role("button", name="Copy handoff excerpt").click()
+    expect(page.locator("#excerpt-status")).to_have_text("Copied.")
+    assert page.evaluate("navigator.clipboard.readText()") == excerpt.input_value()
     page.get_by_role("button", name="Disconnect", exact=True).click()
     assert page.evaluate("siteToolFixture.size") == 0
     assert "error" in page.evaluate("savedBriefTool.execute({})")
@@ -314,7 +328,8 @@ def exercise(page, setup):
     ci_row.get_by_role("button", name="Revoke").click()
     post("/v1/tools/brief", {"workspace": "personal", "arguments": {}}, token=token, status=401)
 
-    exercise_board(page, writer)
+    admin = acquire(page, client, "Board redaction fixture", "state:read admin")
+    exercise_board(page, writer, admin)
     if path := os.environ.get("WORKTRAIL_TEST_RECOVERY"):
         record_recovery(path, writer, acquire(page, client, "recovery reader"))
 
