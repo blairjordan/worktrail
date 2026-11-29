@@ -20,7 +20,7 @@ import (
 // must check the grant and supply the authenticated workspace and agent IDs.
 var Tools = map[string]string{
 	"brief": "state:read", "ack": "state:read", "decision": "state:read", "events": "state:read", "event_detail": "state:read", "search": "state:read",
-	"note": "state:write", "decide": "state:write", "task_claim": "state:write", "task_update": "state:write",
+	"report_progress": "state:write", "note": "state:write", "decide": "state:write", "task_claim": "state:write", "task_update": "state:write",
 	"intent": "state:write", "message": "state:write", "redact": "admin",
 	"handoff": "handoff:send", "inbox": "handoff:receive", "handoff_respond": "handoff:receive", "handoff_allow": "handoff:receive",
 }
@@ -92,6 +92,7 @@ var migrations = []string{
 		created_at BIGINT NOT NULL, redacted_at BIGINT, fingerprint TEXT NOT NULL,
 		PRIMARY KEY (workspace, seq), UNIQUE (workspace, id)
 	)`,
+	`CREATE INDEX IF NOT EXISTS qw_state_latest_note ON qw_state_event (workspace, seq DESC) WHERE kind = 'note' AND redacted_at IS NULL`,
 	`CREATE TABLE IF NOT EXISTS qw_state_record (
 		workspace TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, seq BIGINT NOT NULL, document TEXT NOT NULL,
 		PRIMARY KEY (workspace, kind, id)
@@ -156,6 +157,10 @@ func (s *Store) Call(ctx context.Context, workspace, agent, tool string, args ma
 	}
 	if _, exists := Tools[tool]; !exists {
 		return nil, problem(404, "unknown state operation")
+	}
+	// Both names must validate and fingerprint exactly like existing note events.
+	if tool == "report_progress" {
+		tool = "note"
 	}
 	if err := validateArguments(tool, args); err != nil {
 		return nil, err

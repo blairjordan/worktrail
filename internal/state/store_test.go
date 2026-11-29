@@ -269,3 +269,30 @@ func TestDecisionSupersessionAndHandoffExpiry(t *testing.T) {
 		t.Fatalf("expired handoff remained actionable: %#v", inbox)
 	}
 }
+
+func TestReportProgressReplaysAcrossNoteNames(t *testing.T) {
+	if Tools["report_progress"] != "state:write" {
+		t.Fatal("report_progress must require a workspace write grant")
+	}
+	for _, first := range []string{"note", "report_progress"} {
+		t.Run(first, func(t *testing.T) {
+			s, reopen := newSQLite(t)
+			args := map[string]any{"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "body_md": "Backfill finished. Checking row counts next."}
+			event := call(t, s, "team", "writer", first, args).(Event)
+			s = reopen()
+			for _, name := range []string{"note", "report_progress"} {
+				retry := call(t, s, "team", "writer", name, args).(Event)
+				if !reflect.DeepEqual(event, retry) {
+					t.Fatalf("%s retry returned %+v, want %+v", name, retry, event)
+				}
+			}
+			brief := call(t, s, "team", "reader", "brief", nil).(Brief)
+			if len(brief.Events) != 1 || brief.Events[0].Kind != "note" || brief.Events[0].BodyMD != args["body_md"] || brief.Events[0].Agent != "writer" {
+				t.Fatalf("unexpected checkpoint in reader brief: %+v", brief)
+			}
+			checkStatus(t, s, "team", "other", "report_progress", args, 409)
+			args["body_md"] = "New checkpoint"
+			checkStatus(t, s, "team", "writer", "report_progress", args, 409)
+		})
+	}
+}

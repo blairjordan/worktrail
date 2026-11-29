@@ -19,6 +19,8 @@ type EventPage struct {
 
 // Brief describes a workspace snapshot and the next page of unacknowledged events.
 type Brief struct {
+	LatestProgressSeq int64    `json:"latest_progress_seq,omitempty"`
+	LatestProgress    *Event   `json:"latest_progress,omitempty"`
 	Workspace         string   `json:"workspace"`
 	Agent             string   `json:"agent"`
 	Decisions         []Record `json:"decisions"`
@@ -142,6 +144,31 @@ func (o operation) brief() (Brief, error) {
 		}
 	}
 	result.HasMore = result.Watermark < result.LatestSeq
+	if startup {
+		// The snapshot may look ahead of the contiguous acknowledgement boundary.
+		latest, err := scanEvent(o.row(`SELECT `+eventColumns+` FROM qw_state_event WHERE workspace = ?
+			AND kind = 'note' AND redacted_at IS NULL ORDER BY seq DESC LIMIT 1`, o.workspace))
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return result, err
+		}
+		if err == nil && latest.Seq > ack && latest.Seq <= result.Watermark {
+			// An in-page checkpoint needs only a reference for compact renderers.
+			result.LatestProgressSeq = latest.Seq
+			remaining -= len(`,"latest_progress_seq":`) + jsonSize(latest.Seq)
+		} else if err == nil {
+			latest = summarizeEvent(latest)
+			allowance := min(remaining-len(`,"latest_progress":`), 640)
+			if jsonSize(latest) > allowance {
+				latest = excerpt(latest, allowance)
+			}
+			if size := jsonSize(latest) + len(`,"latest_progress":`); size <= remaining {
+				result.LatestProgress = &latest
+				remaining -= size
+			} else {
+				result.SnapshotTruncated = true
+			}
+		}
+	}
 	sections := []struct {
 		lane        string
 		destination *[]Record
