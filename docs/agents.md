@@ -14,7 +14,7 @@ Project rules tell the model when to use the tool. A model can still skip a call
 
 ## Optional session hooks
 
-Claude Code and Cursor can run the Worktrail CLI when a session starts. This retrieves a briefing even if the model skips its first tool call. Hooks require the executable on the harness's PATH and their own CLI grant. A hook may be disabled by the client or project trust settings. Check the actual startup output before relying on it.
+Local Codex CLI, Claude Code and Cursor can run the Worktrail CLI when a session starts. This retrieves a briefing even if the model skips its first tool call. Hooks require the executable on the harness's PATH and their own CLI grant. A hook may be disabled by the client or project trust settings. Check the actual startup output before relying on it.
 
 ```sh
 worktrail connect --dir "$PROJECT" --harness "$HARNESS" --hooks=true
@@ -22,7 +22,11 @@ worktrail login --device --profile "$HARNESS" --agent "$HARNESS-$(hostname -s)" 
 worktrail brief --profile "$HARNESS" --server "$ORIGIN" --workspace "$WORKSPACE"
 ```
 
-Use `--hook-bin /absolute/path/to/worktrail` for single-machine configuration if a desktop client has a different PATH. For a shared repo, keep the portable command and install the CLI on each machine. MCP and CLI hook grants have independent cursors. A clean session end acknowledges the snapshot delivered to that hook's own grant.
+Use `--hook-bin /absolute/path/to/worktrail` for single-machine configuration if a desktop client has a different PATH. For a shared repo, keep the portable command and install the CLI on each machine. MCP and CLI hook grants have independent cursors. Claude Code and Cursor acknowledge the delivered snapshot on a clean session end.
+
+Codex uses the project’s `.codex/hooks.json`. Review its generated command, trust the project and approve the exact hook in `/hooks`. Repeat the review when that command changes. Start a fresh session. If its startup brief covers the current task and workspace, read it once. For a later task or missing startup brief, call MCP `brief`. If the server is unavailable, report it and continue local work. Cloud-orchestrated sessions require MCP for this workflow. [Codex hook trust and availability](https://learn.chatgpt.com/docs/hooks)
+
+Codex leaves the startup cursor untouched. After reading that snapshot, acknowledge the watermark explicitly with `worktrail ack "$WATERMARK" --profile codex --server "$ORIGIN" --workspace "$WORKSPACE"`. For a snapshot read through MCP, use MCP `ack` with the same workspace and its watermark.
 
 ## Diagnose a missing briefing
 
