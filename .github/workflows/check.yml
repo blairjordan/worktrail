@@ -35,3 +35,10 @@ jobs:
       - name: Remove the CI smoke-test container and volume
         if: always()
         run: docker compose -p worktrail-shipping down --volumes
+  hosted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test real clients through the shared HTTPS deployment
+        run: make test-hosted

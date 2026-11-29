@@ -1,0 +1,46 @@
+name: Released agents with a local model
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/harness.yml'
+      - 'tests/harness/**'
+      - 'tests/model/**'
+permissions:
+  contents: read
+concurrency:
+  group: worktrail-model-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build Worktrail and install the released harness
+        run: |
+          mkdir -p bin
+          go build -mod=readonly -trimpath -o bin/worktrail ./cmd/worktrail
+          npm install --prefix "$RUNNER_TEMP/worktrail-client" @openai/codex@0.167.2 @anthropic-ai/claude-code@2.1.332
+          echo "$RUNNER_TEMP/worktrail-client/node_modules/.bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/worktrail-browser"
+          "$RUNNER_TEMP/worktrail-browser/bin/pip" install playwright==1.55.0
+          "$RUNNER_TEMP/worktrail-browser/bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/worktrail-browser/bin" >> "$GITHUB_PATH"
+      - name: Verify released client protocol
+        run: python tests/harness/codex_smoke.py
+      - name: Verify autonomous fresh sessions against unseen teammate notes
+        if: success() || failure()
+        run: |
+          bash tests/model/run.sh bash -c '
+            result=0
+            python tests/harness/codex_smoke.py --local-model --timeout 550 || result=1
+            python tests/harness/claude_smoke.py --timeout 550 || result=1
+            exit "$result"'
