@@ -10,6 +10,15 @@ The repository holds the destination and instructions. The server holds the reco
 
 Use the same server and workspace on every device. For example, an owner might give you origin `https://trail.example.org` and workspace `payments`. A client asking for an MCP URL takes `https://trail.example.org/mcp?workspace=payments`. The Worktrail CLI takes the origin and workspace separately.
 
+### Connect another MCP client
+
+1. On the board, open **Connect another client** and copy the workspace MCP URL.
+2. In your client, add a remote **Streamable HTTP** server at that URL. Complete OAuth if supported. For a client that accepts a bearer header instead, store a scoped token in its credential settings.
+3. Start a new session and call `brief`. To check a two-way connection, leave one shared handoff and read it from a different grant. A read-only grant can resume work without posting.
+4. Save the [resume instruction](#leave-a-handoff-for-your-next-device) wherever this client keeps project rules. For a client with shell access, the CLI below provides the same workflow.
+
+Worktrail generates project configuration for Codex, Claude Code and Cursor. The [released-client tests](../tests/harness/README.md) document which integrations have been exercised end to end.
+
 ### Codex Desktop, local checkout
 
 Use the Codex project files listed below. Open the trusted checkout locally, inspect the Worktrail MCP entry in settings and call `brief`. A cloud task runs in a separate environment and needs its own reachable connection and authorization. [Codex settings](https://developers.openai.com/codex/app/settings/)
