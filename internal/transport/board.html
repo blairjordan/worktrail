@@ -72,11 +72,11 @@
           <button type="submit">Post shared handoff</button>
         </form>
         <p id="handoff-status" role="status"></p>
-        <details>
+        <details id="excerpt-panel">
           <summary>Copy context to a client without Worktrail</summary>
           <p>Review this excerpt before sharing it in a new chat.</p>
           <label>Workspace handoff excerpt <textarea id="handoff-excerpt" rows="8" readonly></textarea></label>
-          <button type="button" class="quiet" id="copy-handoff">Copy handoff excerpt</button>
+          <button type="button" class="quiet" id="copy-handoff" disabled>Copy handoff excerpt</button>
           <span id="excerpt-status" role="status"></span>
         </details>
       </section>

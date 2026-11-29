@@ -18,7 +18,7 @@ func briefText(b state.Brief) string {
 		b.Workspace, b.Agent, b.LastAckSeq, b.Watermark, b.LatestSeq)
 	for _, section := range [][]state.Record{b.Handoffs, b.Tasks, b.Decisions} {
 		for _, record := range section {
-			if record.Kind == "handoff" && record.ToAgent != b.Agent && (record.ToAgent != "any" || record.FromAgent == b.Agent) {
+			if record.Kind == "handoff" && record.ToAgent != b.Agent && record.ToAgent != "any" {
 				continue
 			}
 			author := record.Authors["title"]

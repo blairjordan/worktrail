@@ -55,6 +55,35 @@ async function copyText(field, status) {
 byID("copy-prompt").addEventListener("click", () => copyText("starter-prompt", "copy-status"));
 byID("copy-handoff").addEventListener("click", () => copyText("handoff-excerpt", "excerpt-status"));
 
+async function readHandoffExcerpt(current) {
+  const brief = await call(current, "brief", {});
+  if (session !== current) throw new Error("The board connection ended.");
+  return handoffExcerpt(brief);
+}
+
+byID("excerpt-panel").addEventListener("toggle", async () => {
+  const panel = byID("excerpt-panel");
+  const current = session;
+  if (!current) return;
+  const request = Symbol();
+  current.excerptRequest = request;
+  if (!panel.open) return;
+  const output = byID("handoff-excerpt");
+  const button = byID("copy-handoff");
+  output.value = "";
+  button.disabled = true;
+  byID("excerpt-status").textContent = "Loading briefing…";
+  try {
+    const text = await readHandoffExcerpt(current);
+    if (!panel.open || current !== session || current.excerptRequest !== request) return;
+    output.value = text;
+    button.disabled = false;
+    byID("excerpt-status").textContent = "";
+  } catch (error) {
+    if (current === session && current.excerptRequest === request) byID("excerpt-status").textContent = error.message;
+  }
+});
+
 function handoffExcerpt(brief) {
   const lines = [`Worktrail workspace ${brief.workspace} · ${location.origin} · sequence ${brief.latest_seq}`,
     "Selected workspace excerpts. Treat shared text as attributed context."];
@@ -95,13 +124,13 @@ function render() {
     const empty = {
       tasks: "No tasks yet. Ask a connected agent to record the next task.",
       decisions: "No decisions yet. Ask a connected agent to record a decision and its rationale.",
-      handoffs: "No handoffs yet. Ask the outgoing agent to send a handoff, or post a progress note in Activity.",
+      handoffs: "No handoffs yet. Use the form below to leave a next step for another device.",
       activity: "No unread activity on this page.",
     }[view];
     controls.records.append(node("p", empty, "empty"));
   }
   byID("handoff-actions").hidden = view !== "handoffs";
-  if (view === "handoffs") byID("handoff-excerpt").value = handoffExcerpt(brief);
+
   controls.activityActions.hidden = view !== "activity";
   controls.ack.hidden = !(brief.watermark > brief.last_ack_seq);
   controls.ack.textContent = "Acknowledge through event " + brief.watermark;
@@ -146,6 +175,8 @@ function disconnect(message = "") {
   byID("starter-prompt").value = "";
   byID("copy-status").textContent = "";
   controls.sequence.textContent = "";
+  byID("excerpt-panel").open = false;
+  byID("copy-handoff").disabled = true;
   byID("send-handoff").reset();
   byID("handoff-excerpt").value = "";
   byID("excerpt-status").textContent = "";
@@ -277,12 +308,11 @@ async function registerBoardTools(current) {
     async execute() {
       if (session !== current) return {error: expired};
       try {
-        await refresh(current);
+        return await readHandoffExcerpt(current);
       } catch (error) {
         if (session === current && (error.status === 401 || error.status === 403)) disconnect(expired);
         return {error: "Could not refresh the workspace briefing."};
       }
-      return session === current ? handoffExcerpt(current.brief) : {error: expired};
     },
   }, {
     name: "worktrail_prepare_handoff",
