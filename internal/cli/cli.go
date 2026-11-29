@@ -139,7 +139,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	}
 
 	p := profile{
-		Server:    configured(env, "WORKTRAIL_SERVER", "http://127.0.0.1:8472"),
+		Server:    configured(env, "WORKTRAIL_SERVER", "http://localhost:8472"),
 		Workspace: configured(env, "WORKTRAIL_WORKSPACE", "personal"),
 		DataDir:   env("WORKTRAIL_DATA_DIR"),
 	}
