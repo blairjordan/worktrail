@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -639,5 +640,108 @@ func TestCLIReadOneEventDetailPage(t *testing.T) {
 	out, _, err := execute(t, server.Client(), fixtureEnv(t, server), "", "event_detail", "--seq", "7", "--offset", "1024")
 	if err != nil || !strings.Contains(out, "fixture continuation") {
 		t.Fatalf("detail read failed: %v %q", err, out)
+	}
+}
+
+func TestBoundCheckoutCommands(t *testing.T) {
+	repo := t.TempDir()
+	nested := filepath.Join(repo, "src")
+	if err := os.Mkdir(nested, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(nested)
+	var received []string
+	srv := testhttp.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Workspace string }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		if r.Header.Get("Authorization") != "Bearer bound-token" {
+			t.Error("unexpected credential")
+		}
+		received = append(received, r.URL.Path+" "+payload.Workspace)
+		apiResponse(w, 200, map[string]string{"status": "ok"})
+	}))
+	p := profile{Server: srv.URL, Workspace: "team", DataDir: t.TempDir()}
+	if err := writeBinding(repo, projectBinding{bindingVersion, p.Server, p.Workspace}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.writeToken(token{AccessToken: "bound-token", AgentID: "test-agent"}); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"WORKTRAIL_DATA_DIR": p.DataDir}
+	for _, args := range [][]string{{"brief"}, {"report_progress", "verified import"}} {
+		if _, _, err := execute(t, srv.Client(), env, "", args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env["WORKTRAIL_TOKEN"] = "unscoped-token"
+	if _, _, err := execute(t, srv.Client(), env, "", "brief"); err == nil || !strings.Contains(err.Error(), "trusted origin") {
+		t.Fatalf("expected explicit token destination, got %v", err)
+	}
+	env["WORKTRAIL_SERVER"] = p.Server + "/"
+	env["WORKTRAIL_TOKEN"] = "bound-token"
+	if _, _, err := execute(t, srv.Client(), env, "", "brief"); err != nil {
+		t.Fatal(err)
+	}
+	env["WORKTRAIL_SERVER"] = "https://override.example"
+	env["WORKTRAIL_TOKEN"] = "bound-token"
+	env["WORKTRAIL_WORKSPACE"] = "environment"
+	if _, _, err := execute(t, srv.Client(), env, "", "brief", "--server", p.Server); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := execute(t, srv.Client(), env, "", "brief", "--server", p.Server, "--workspace", "flag"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(received, ", "); got != "/v1/tools/brief team, /v1/tools/report_progress team, /v1/tools/brief team, /v1/tools/brief environment, /v1/tools/brief flag" {
+		t.Fatalf("unexpected requests: %s", got)
+	}
+}
+
+func TestBoundTargetStopsAtCheckoutAndRejectsInvalidBinding(t *testing.T) {
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "worktree")
+	if err := os.Mkdir(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBinding(parent, projectBinding{bindingVersion, "https://parent.example", "parent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git"), []byte("gitdir: elsewhere"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	p := profile{Server: "http://localhost:8472", Workspace: "personal"}
+	flags := flag.NewFlagSet("brief", flag.ContinueOnError)
+	env := func(string) string { return "" }
+	if err := applyBoundTarget(&p, flags, env); err != nil || p.Workspace != "personal" {
+		t.Fatalf("crossed checkout boundary: %+v, %v", p, err)
+	}
+	if err := os.Mkdir(".worktrail", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bindingPath, []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyBoundTarget(&p, flags, env); err == nil || !strings.Contains(err.Error(), bindingPath) {
+		t.Fatalf("expected invalid binding error, got %v", err)
+	}
+}
+
+func TestExplicitOriginDoesNotInheritOtherWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := writeBinding(dir, projectBinding{bindingVersion, "https://bound.example", "bound"}); err != nil {
+		t.Fatal(err)
+	}
+	p := profile{Server: "https://other.example", Workspace: "personal"}
+	env := func(key string) string {
+		if key == "WORKTRAIL_SERVER" {
+			return p.Server
+		}
+		return ""
+	}
+	if err := applyBoundTarget(&p, flag.NewFlagSet("brief", flag.ContinueOnError), env); err != nil || p.Workspace != "personal" {
+		t.Fatalf("unexpected workspace for explicit origin: %+v, %v", p, err)
 	}
 }

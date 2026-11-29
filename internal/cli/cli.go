@@ -224,6 +224,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		return err
 	}
 
+	if name != "init" {
+		if err := applyBoundTarget(&p, f, env); err != nil {
+			return err
+		}
+	}
 	var err error
 	p.Server, err = serverURL(p.Server)
 	if err != nil {

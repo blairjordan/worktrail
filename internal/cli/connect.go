@@ -122,6 +122,67 @@ func connectProject(ctx context.Context, args []string, out, stderr io.Writer, h
 	return err
 }
 
+// Resolve each unset target option from the closest project binding. Stop at
+// the checkout root, including worktrees where .git is a file.
+func applyBoundTarget(p *profile, flags *flag.FlagSet, env func(string) string) error {
+	serverSet := env("WORKTRAIL_SERVER") != ""
+	workspaceSet := env("WORKTRAIL_WORKSPACE") != ""
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "server":
+			serverSet = true
+		case "workspace":
+			workspaceSet = true
+		}
+	})
+	if serverSet && workspaceSet {
+		return nil
+	}
+
+	dir, err := filepath.Abs(".")
+	if err != nil {
+		return err
+	}
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	for {
+		binding, found, err := readBinding(dir)
+		if err != nil {
+			return fmt.Errorf("read binding in %s: %w", dir, err)
+		}
+		if found {
+			if !serverSet {
+				if env("WORKTRAIL_TOKEN") != "" && p.Server != binding.Server {
+					return errors.New("set --server or WORKTRAIL_SERVER to the trusted origin when using WORKTRAIL_TOKEN in a bound project")
+				}
+				p.Server = binding.Server
+			}
+			if !workspaceSet {
+				origin, err := serverURL(p.Server)
+				if err != nil {
+					return err
+				}
+				if origin == binding.Server {
+					p.Workspace = binding.Workspace
+				}
+			}
+			return nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		dir = parent
+	}
+}
+
 func readBinding(dir string) (projectBinding, bool, error) {
 	var binding projectBinding
 	data, _, err := readProjectFile(dir, bindingPath)
