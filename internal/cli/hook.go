@@ -81,7 +81,10 @@ func (c *client) startHook(ctx context.Context, t token, harness, session string
 		metadata.Workspace, escaped,
 	)
 	var payload any
-	if harness == "claude-code" {
+	if harness == "codex" {
+		contextText = fmt.Sprintf("To acknowledge this startup brief after reading it, use the CLI grant that supplied it (normally --profile codex), server %q and workspace %q.\n%s", c.Server, metadata.Workspace, contextText)
+	}
+	if harness != "cursor" {
 		payload = map[string]any{"hookSpecificOutput": map[string]string{
 			"hookEventName": "SessionStart", "additionalContext": contextText,
 		}}
@@ -91,7 +94,7 @@ func (c *client) startHook(ctx context.Context, t token, harness, session string
 	if err := printJSON(out, payload); err != nil {
 		return err
 	}
-	if session != "" {
+	if session != "" && harness != "codex" {
 		_, err = c.db.ExecContext(ctx, `
 			INSERT INTO hook_brief (server, agent, workspace, harness, session, watermark)
 			VALUES (?, ?, ?, ?, ?, ?)

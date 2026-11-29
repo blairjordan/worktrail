@@ -42,7 +42,7 @@ func connectProject(ctx context.Context, args []string, out, stderr io.Writer, h
 	f.StringVar(&dir, "dir", ".", "Project root")
 	f.StringVar(&harness, "harness", "", "claude-code, cursor, codex, or all")
 	f.BoolVar(&check, "check", false, "Verify the Worktrail server without writing project files")
-	f.BoolVar(&hooks, "hooks", false, "Install lifecycle hooks for Claude Code and Cursor")
+	f.BoolVar(&hooks, "hooks", false, "Install session hooks for the selected harnesses")
 	f.StringVar(&hookBinary, "hook-bin", "", "Path to worktrail when the harness PATH lacks it")
 	f.StringVar(&p.DataDir, "data-dir", "", "Local outbox and credentials directory for hooks")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {

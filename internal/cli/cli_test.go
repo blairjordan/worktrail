@@ -198,6 +198,7 @@ func TestInitPreservesExistingConfigAndIsIdempotent(t *testing.T) {
 	write("AGENTS.md", "# Existing project rules\n\n"+legacyInstructions("personal")+"\nKeep this suffix.\n")
 	write(".codex/config.toml", "# user's comment\n[mcp_servers.other]\ncommand = 'other'\n")
 	write(".mcp.json", `{"mcpServers":{"other":{"command":"other"}},"private":true}`)
+	write(".codex/hooks.json", `{"description":"existing","hooks":{"SessionStart":[{"matcher":"resume","hooks":[{"type":"command","command":"another"}]}]}}`)
 	write(".claude/settings.json", `{"hooks":{"SessionStart":[{"matcher":"resume","hooks":[{"type":"command","command":"other"}]}]}}`)
 	p := profile{Server: "https://example.org", Workspace: "personal"}
 	if err := setupProject(dir, "all", p, true, "", io.Discard); err != nil {
@@ -205,7 +206,7 @@ func TestInitPreservesExistingConfigAndIsIdempotent(t *testing.T) {
 	}
 	first := make(map[string][]byte)
 	for _, path := range []string{
-		"AGENTS.md", "CLAUDE.md", ".codex/config.toml", ".mcp.json", ".claude/settings.json",
+		"AGENTS.md", "CLAUDE.md", ".codex/config.toml", ".codex/hooks.json", ".mcp.json", ".claude/settings.json",
 		".cursor/mcp.json", ".cursor/hooks.json", ".cursor/rules/worktrail.mdc",
 	} {
 		body, err := os.ReadFile(filepath.Join(dir, path))
@@ -221,6 +222,9 @@ func TestInitPreservesExistingConfigAndIsIdempotent(t *testing.T) {
 		!bytes.HasSuffix(first["AGENTS.md"], []byte("Keep this suffix.\n")) ||
 		bytes.Contains(first["AGENTS.md"], []byte("worktrail brief")) ||
 		!bytes.HasPrefix(first[".codex/config.toml"], []byte("# user's comment\n[mcp_servers.other]\ncommand = 'other'\n")) ||
+		!bytes.Contains(first[".codex/hooks.json"], []byte("--profile 'codex'")) ||
+		bytes.Contains(first[".codex/hooks.json"], []byte("SessionEnd")) ||
+		!bytes.Contains(first[".codex/hooks.json"], []byte(`"command": "another"`)) ||
 		!bytes.Contains(first[".mcp.json"], []byte(`"private": true`)) ||
 		!bytes.Contains(first[".claude/settings.json"], []byte(`"matcher": "resume"`)) {
 		t.Fatal("existing configuration was overwritten")
@@ -421,7 +425,7 @@ func TestInitSelectsActiveProjectInstructions(t *testing.T) {
 					t.Fatalf("inactive instructions changed: %v\n%s", err, shadowed)
 				}
 			}
-			for _, name := range []string{".claude/settings.json", ".cursor/hooks.json"} {
+			for _, name := range []string{".codex/hooks.json", ".claude/settings.json", ".cursor/hooks.json"} {
 				if _, err := os.Stat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("unexpected hook config at %s: %v", name, err)
 				}
@@ -532,5 +536,43 @@ func TestInitRejectsClaudeInstructionLinkOutsideProject(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, ".mcp.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("preflight should leave no MCP file: %v", err)
+	}
+}
+
+func TestCodexHookReadsOnceAndLeavesAcknowledgementExplicit(t *testing.T) {
+	offline := false
+	requests := 0
+	server := testhttp.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.URL.Path != "/v1/tools/brief" {
+			t.Errorf("unexpected hook operation %s", r.URL.Path)
+		}
+		if offline {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+			return
+		}
+		apiResponse(w, 200, map[string]any{"workspace": "personal", "watermark": 3, "events": []string{"marker"}})
+	}))
+	env := fixtureEnv(t, server)
+	args := []string{"hook", "codex", "session-start", "--profile", "codex"}
+	input := `{"session_id":"codex-fixture"}`
+	output, _, err := execute(t, server.Client(), env, input, args...)
+	var envelope struct {
+		HookSpecificOutput struct {
+			HookEventName     string
+			AdditionalContext string
+		}
+	}
+	if err != nil || json.Unmarshal([]byte(output), &envelope) != nil ||
+		envelope.HookSpecificOutput.HookEventName != "SessionStart" ||
+		!strings.Contains(envelope.HookSpecificOutput.AdditionalContext, "marker") {
+		t.Fatalf("unexpected startup brief: %s %v", output, err)
+	}
+	if _, _, err := execute(t, server.Client(), env, input, "hook", "codex", "session-end"); err == nil || requests != 1 {
+		t.Fatal("Codex must leave acknowledgement explicit")
+	}
+	offline = true
+	if output, _, err := execute(t, server.Client(), env, input, args...); err == nil || output != "" {
+		t.Fatalf("unavailable startup must not publish a brief: %q %v", output, err)
 	}
 }

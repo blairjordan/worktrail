@@ -161,13 +161,13 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	}
 	if name == "hook" {
 		if len(args) < 2 {
-			return errors.New("usage: worktrail hook <claude-code|cursor> <session-start|session-end>")
+			return errors.New("usage: worktrail hook <codex|claude-code|cursor> <session-start|session-end>")
 		}
 		harness, event, args = args[0], args[1], args[2:]
-		if harness != "claude-code" && harness != "cursor" {
+		if harness != "claude-code" && harness != "cursor" && harness != "codex" {
 			return errors.New("unknown hook harness")
 		}
-		if event != "session-start" && event != "session-end" {
+		if event != "session-start" && (event != "session-end" || harness == "codex") {
 			return errors.New("unknown lifecycle event")
 		}
 	}
@@ -195,7 +195,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	case "init":
 		f.StringVar(&harness, "harness", "all", "claude-code, cursor, codex, or all")
 		f.StringVar(&dir, "dir", ".", "Project root")
-		f.BoolVar(&hooks, "hooks", false, "Install lifecycle hooks for Claude Code and Cursor")
+		f.BoolVar(&hooks, "hooks", false, "Install session hooks for the selected harnesses")
 		f.StringVar(&hookBinary, "hook-bin", "", "Path to worktrail when the harness PATH lacks it")
 	case "hook":
 		f.StringVar(&summary, "summary", "", "Explicit summary to share at session end")
