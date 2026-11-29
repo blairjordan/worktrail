@@ -4,13 +4,13 @@ Start a task in one agent and pick it up on another machine. Worktrail keeps the
 
 ## Pick up on another device
 
-Use one shared HTTPS workspace for Grokbot, Codex Desktop and ChatGPT Desktop. Give each client a standing instruction to record decisions and the next step as it works and to read its Worktrail briefing before resuming. In a configured session, **“Pick up where we left off”** can then be enough. If a client lacks persistent instructions, ask it to save progress before switching and ask the next client to read its briefing. Push any code it needs to your repository so it can open the same revision.
+Use one shared HTTPS workspace for Grok Bot, Codex Desktop and ChatGPT Desktop. Give each client a standing instruction to record decisions and the next step as it works and to read its Worktrail briefing before resuming. In a configured session, **“Pick up where we left off”** can then be enough. If a client lacks persistent instructions, ask it to save progress before switching and ask the next client to read its briefing. Push any code it needs to your repository so it can open the same revision.
 
 | Client | Set up once |
 | --- | --- |
 | Codex Desktop, local checkout | Configure the project with `worktrail connect --harness codex` if already bound. Open and trust the project, authorize Worktrail and verify a `brief` call. |
-| ChatGPT Desktop | Use a workspace-approved Worktrail connection if it appears in the app. Verify a real briefing. OpenAI documents remote custom MCP setup on ChatGPT web for eligible workspaces. |
-| Grokbot | Check whether your installed client supports remote HTTP MCP with OAuth or can run shell commands. Use the matching MCP or CLI instructions. |
+| ChatGPT Desktop | Open your board in the built-in browser, connect the workspace and choose **Site tools → Available site tools** when available. Ask for your briefing. Review and submit handoff drafts on the board. |
+| Grok Bot | Copy the workspace MCP URL from **Connect another client** on the board. Ask your Bot to add that URL, read the brief and remember to check Worktrail whenever you resume this project. Approve the connection. |
 
 [Connection details and fallbacks for each client](docs/agents.md#desktop-and-other-clients)
 
