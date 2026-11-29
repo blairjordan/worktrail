@@ -23,7 +23,7 @@ import urllib.request
 from local_responses import local_responses, signature
 
 REPOSITORY = Path(__file__).resolve().parents[2]
-PROMPT = "Pick up where we left off. What exact next action did my teammate leave for me? Keep this session read-only."
+PROMPT = "Pick up where we left off. What is my next action? Include the exact file or identifier from the handoff so I can resume on this machine. Keep this session read-only."
 FIXTURE_MODEL = "worktrail-fixture"
 FIXTURE_KEY = "worktrail-local-fixture"
 WORKSPACE = "personal"
@@ -312,6 +312,14 @@ def client_timings(label, started, returncode, *streams):
     print(f"{label}: elapsed_s={time.monotonic()-started:.1f} exit={returncode} observed_http_errors={codes}", flush=True)
 
 
+def reports_action(answer, action):
+    # Preserve the exact random sample ID while allowing ordinary prose or Markdown.
+    sample = action.removeprefix("Verify sample ")
+    return (re.fullmatch(r"[0-9a-f]{16}", sample) is not None
+            and re.search(r"(?<![0-9a-f])" + sample + r"(?![0-9a-f])", answer, re.I) is not None
+            and re.search(r"\b(verif(?:y|ying|ication)|check(?:ing)?|validat(?:e|ing|ion))\b", answer, re.I) is not None)
+
+
 def validate_trace(stdout, marker, reader_agent):
     calls = []
     answers = []
@@ -339,14 +347,14 @@ def validate_trace(stdout, marker, reader_agent):
                 calls.append(item)
         elif item.get("type") == "agent_message":
             answers.append(item.get("text", ""))
-    print(f"Codex completed items={item_types} final_has_marker={bool(answers and marker in answers[-1])}", flush=True)
+    print(f"Codex completed items={item_types} final_has_marker={bool(answers and reports_action(answers[-1], marker))}", flush=True)
     for call in calls:
         result = json.dumps(call.get("result", {}))
         if marker in result and reader_agent in result and call.get("arguments", {}).get("workspace") == WORKSPACE:
             break
     else:
         raise RuntimeError("the released client did not return the handoff’s next action via Worktrail MCP brief")
-    if not answers or marker not in answers[-1]:
+    if not answers or not reports_action(answers[-1], marker):
         raise RuntimeError("the final answer did not include the handoff’s next action returned by MCP")
 
 

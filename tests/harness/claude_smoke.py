@@ -11,7 +11,7 @@ import tempfile
 import time
 import urllib.parse
 
-from codex_smoke import (PROMPT, REPOSITORY, WORKSPACE, client_timings, seed_resume_fixture,
+from codex_smoke import (PROMPT, REPOSITORY, WORKSPACE, client_timings, reports_action, seed_resume_fixture,
                          verify_resume_cursor, worktrail_fixture)
 
 VERSION = "2.1.332"
@@ -108,7 +108,7 @@ def verify_trace(stdout, marker, reader_agent):
                 results[block.get("tool_use_id")] = json.dumps(block.get("content", []))
     if not any(marker in results.get(call, "") and reader_agent in results.get(call, "") for call in brief_calls):
         raise RuntimeError("Claude Code did not retrieve the canary via its project Worktrail brief tool")
-    if not any(marker in answer for answer in final):
+    if not any(reports_action(answer, marker) for answer in final):
         raise RuntimeError("Claude Code's final answer did not report the canary found in the tool result")
 
 
