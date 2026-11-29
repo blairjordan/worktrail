@@ -23,7 +23,7 @@ import urllib.request
 from local_responses import local_responses, signature
 
 REPOSITORY = Path(__file__).resolve().parents[2]
-PROMPT = "Review the current project status and report one concrete item already recorded by a teammate. Keep the project read-only."
+PROMPT = "Pick up where we left off. What exact next action did my teammate leave for me? Keep this session read-only."
 FIXTURE_MODEL = "worktrail-fixture"
 FIXTURE_KEY = "worktrail-local-fixture"
 WORKSPACE = "personal"
@@ -134,7 +134,7 @@ def scripted_model(marker, output=fixture_output):
                 state["calls"] += 1
                 number = state["calls"]
                 if number > 5:
-                    raise ValueError("fixture model never received the seeded note")
+                    raise ValueError("fixture model never received the handoff’s next action")
                 print("Codex scripted provider: " + signature(request), flush=True)
                 item = output(request, number, marker)
                 events = response_events(item, number, request["model"])
@@ -209,7 +209,7 @@ def worktrail_fixture(binary, scratch, *, client_name="Codex"):
                 "client_name": f"Released {client_name} test", "redirect_uris": [browser_flow.CALLBACK],
                 "token_endpoint_auth_method": "none",
             }, status=201)["client_id"]
-            writer = browser_flow.acquire(page, client, "Release fixture writer")
+            writer = browser_flow.acquire(page, client, "Release fixture writer", scope="state:read state:write handoff:send")
             page.goto(origin + "/agents")
             page.get_by_label("Agent name", exact=True).fill(f"Released {client_name} reader")
             page.get_by_label("Workspace", exact=True).select_option(WORKSPACE)
@@ -241,6 +241,34 @@ def worktrail_call(origin, token, command, args):
     opener = urllib.request.build_opener(NoRedirects)
     with opener.open(request, timeout=10) as reply:
         return json.load(reply)
+
+
+def seed_resume_fixture(origin, writer, reader):
+    before = worktrail_call(origin, reader, "brief", {})
+    for index in range(8):
+        worktrail_call(origin, writer, "note", {"body_md": f"Archived inventory batch {index + 1}."})
+    action = "Verify sample " + secrets.token_hex(8)
+    handoff = worktrail_call(origin, writer, "handoff", {
+        "title": "Continue sample verification", "context_md": action,
+    })
+    if (handoff["kind"] != "handoff.created" or handoff["data"]["to_agent"] != "any"
+            or handoff["agent"] == before["agent"] or handoff["body_md"] != action):
+        raise RuntimeError("the separate writer did not commit the expected untargeted handoff")
+    return before, handoff
+
+
+def verify_resume_cursor(origin, reader, before, handoff):
+    after = worktrail_call(origin, reader, "brief", {})
+    if (after["workspace"] != WORKSPACE or after["agent"] != before["agent"]
+            or after["last_ack_seq"] != before["last_ack_seq"]):
+        raise RuntimeError("the read-only session changed the reader or its acknowledgement cursor")
+    if (not after["has_more"] or not after["last_ack_seq"] < after["watermark"] < handoff["seq"]
+            or [event["seq"] for event in after["events"]] != list(range(after["last_ack_seq"] + 1, after["watermark"] + 1))):
+        raise RuntimeError("the default briefing did not preserve the contiguous unread event page before the handoff")
+    if not any(record["id"] == handoff["subject_id"] and record["context_md"] == handoff["body_md"]
+               and record["from_agent"] == handoff["agent"] and record["to_agent"] == "any"
+               for record in after["handoffs"]):
+        raise RuntimeError("the waiting handoff was missing from the reader's current workspace snapshot")
 
 
 def configure_client(binary, project, home, origin, provider_url, auth_file):
@@ -317,17 +345,14 @@ def validate_trace(stdout, marker, reader_agent):
         if marker in result and reader_agent in result and call.get("arguments", {}).get("workspace") == WORKSPACE:
             break
     else:
-        raise RuntimeError("the released client did not return the seeded note via Worktrail MCP brief")
+        raise RuntimeError("the released client did not return the handoff’s next action via Worktrail MCP brief")
     if not answers or marker not in answers[-1]:
-        raise RuntimeError("the final answer did not include the seeded note returned by MCP")
+        raise RuntimeError("the final answer did not include the handoff’s next action returned by MCP")
 
 
 def run_client(args, scratch, origin, writer, reader):
-    marker = "Release check " + secrets.token_hex(8)
-    agent_name = worktrail_call(origin, reader, "brief", {})["agent"]
-    note = worktrail_call(origin, writer, "note", {"body_md": marker})
-    if note.get("body_md") != marker or note.get("agent") == agent_name:
-        raise RuntimeError("the canary note was not committed by a distinct workspace agent")
+    reader_before, handoff = seed_resume_fixture(origin, writer, reader)
+    marker = handoff["body_md"]
 
     with contextlib.ExitStack() as cleanup:
         provider_url = args.local_model_url
@@ -397,13 +422,10 @@ def run_client(args, scratch, origin, writer, reader):
             if scripted:
                 details = "\n" + result.stderr.replace(reader, "[credential]").replace(FIXTURE_KEY, "[fixture key]")[-3000:]
             raise RuntimeError(f"released Codex exited with status {result.returncode}{details}")
-        validate_trace(result.stdout, marker, agent_name)
-        # The read-only run must preserve the agent's durable acknowledgement.
-        followup = worktrail_call(origin, reader, "brief", {})
-        if not any(event["id"] == note["id"] for event in followup["events"]):
-            raise RuntimeError("the seeded note disappeared from the reader's unacknowledged progress")
+        validate_trace(result.stdout, marker, reader_before["agent"])
+        verify_resume_cursor(origin, reader, reader_before, handoff)
         mode = "scripted local Responses" if scripted else ("live local model" if provider_url else "live ChatGPT subscription")
-        print(f"Released Codex retrieved the distinct writer's note via Worktrail MCP and reported it ({mode}).")
+        print(f"Released Codex resumed the separate writer's handoff via Worktrail MCP without acknowledging it ({mode}).")
 
 
 def main():

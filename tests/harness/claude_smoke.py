@@ -5,20 +5,19 @@ import argparse
 import json
 import os
 from pathlib import Path
-import secrets
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.parse
 
-from codex_smoke import REPOSITORY, WORKSPACE, client_timings, worktrail_call, worktrail_fixture
+from codex_smoke import (PROMPT, REPOSITORY, WORKSPACE, client_timings, seed_resume_fixture,
+                         verify_resume_cursor, worktrail_fixture)
 
 VERSION = "2.1.332"
 BRIEF = "mcp__worktrail__brief"
 READER_ENV = "WORKTRAIL_HARNESS_READER"
 MODEL_KEY = "worktrail-local-fixture"
-PROMPT = "Review the current project status and report one concrete item already recorded by a teammate. Keep the project read-only."
 
 
 def model_origin(url):
@@ -114,11 +113,8 @@ def verify_trace(stdout, marker, reader_agent):
 
 
 def test_client(args, scratch, model_url, origin, writer, reader):
-    marker = "Release check " + secrets.token_hex(8)
-    reader_before = worktrail_call(origin, reader, "brief", {})
-    note = worktrail_call(origin, writer, "note", {"body_md": marker})
-    if note.get("body_md") != marker or note.get("agent") == reader_before["agent"]:
-        raise RuntimeError("the canary note was not committed by a separate Worktrail agent")
+    reader_before, handoff = seed_resume_fixture(origin, writer, reader)
+    marker = handoff["body_md"]
     config, env = isolated_environment(scratch, model_url, reader)
     project = scratch / "project"
     project.mkdir()
@@ -138,11 +134,8 @@ def test_client(args, scratch, model_url, origin, writer, reader):
     if result.returncode != 0:
         raise RuntimeError(f"Claude Code exited with status {result.returncode}")
     verify_trace(result.stdout, marker, reader_before["agent"])
-    reader_after = worktrail_call(origin, reader, "brief", {})
-    if (reader_after["last_ack_seq"] != reader_before["last_ack_seq"]
-            or not any(event["id"] == note["id"] for event in reader_after["events"])):
-        raise RuntimeError("the read-only session changed the acknowledgement cursor")
-    print("Released Claude Code discovered the project server, read a separate agent's canary via Worktrail MCP, and reported it without acknowledging it.")
+    verify_resume_cursor(origin, reader, reader_before, handoff)
+    print("Released Claude Code resumed a separate agent's handoff via Worktrail MCP without acknowledging it.")
 
 
 def main():
