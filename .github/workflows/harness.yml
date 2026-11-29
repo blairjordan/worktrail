@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/harness.yml'
+      - 'cmd/worktrail/**'
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'tests/browser_flow.py'
       - 'tests/harness/**'
       - 'tests/model/**'
 permissions:
@@ -45,9 +50,9 @@ jobs:
       - name: Verify trusted startup hook delivers a briefing before inference
         if: matrix.client == 'codex'
         run: python tests/harness/codex_hook_smoke.py
-      - name: Verify autonomous Codex session against an unseen teammate note
+      - name: Verify autonomous Codex session resumes an unseen shared handoff
         if: (success() || failure()) && matrix.client == 'codex'
         run: bash tests/model/run.sh python tests/harness/codex_smoke.py --local-model --timeout 900
-      - name: Verify autonomous Claude Code session against an unseen teammate note
+      - name: Verify autonomous Claude Code session resumes an unseen shared handoff
         if: matrix.client == 'claude'
         run: bash tests/model/run.sh python tests/harness/claude_smoke.py --timeout 900
