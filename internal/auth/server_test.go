@@ -1,0 +1,371 @@
+package auth
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/blairjordan/worktrail/internal/identity"
+)
+
+type fakeIdentity struct {
+	id string
+	owner bool
+}
+
+func (f fakeIdentity) Authenticate(*http.Request) (identity.Principal, bool) {
+	return identity.Principal{ID: f.id, Owner: f.owner, CSRF: "test-csrf"}, true
+}
+
+func (f fakeIdentity) CheckCSRF(r *http.Request) bool {
+	return r.Header.Get("Origin") == "http://localhost:8472" && r.PostForm.Get("csrf") == "test-csrf"
+}
+
+type fixture struct {
+	t *testing.T
+	db *sql.DB
+	server *Server
+	mux *http.ServeMux
+	now time.Time
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	g, err := New(db, "sqlite", "http://localhost:8472")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{t: t, db: db, server: g, mux: http.NewServeMux(), now: time.Unix(1730000000, 0)}
+	g.SetIdentity(fakeIdentity{id: "owner-id", owner: true})
+	g.now = func() time.Time { return f.now }
+	g.Register(f.mux)
+	f.member("personal", "owner-id", "owner")
+	f.member("other", "owner-id", "member")
+	return f
+}
+
+func (f *fixture) member(workspace, user, role string) {
+	f.t.Helper()
+	if err := f.server.AddMember(context.Background(), workspace, user, role); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) request(method, path, body, contentType string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("Content-Type", contentType)
+	r.Header.Set("Origin", f.server.issuer)
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, r)
+	return w
+}
+
+func (f *fixture) post(path string, form url.Values) *httptest.ResponseRecorder {
+	return f.request(http.MethodPost, path, form.Encode(), "application/x-www-form-urlencoded")
+}
+
+func checkStatus(t *testing.T, response *httptest.ResponseRecorder, want int) {
+	t.Helper()
+	if response.Code != want {
+		t.Fatalf("status = %d, want %d, body = %s", response.Code, want, response.Body)
+	}
+}
+
+func decode[T any](t *testing.T, response *httptest.ResponseRecorder) T {
+	t.Helper()
+	var value T
+	if err := json.Unmarshal(response.Body.Bytes(), &value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func checkFailure(t *testing.T, response *httptest.ResponseRecorder, want string) {
+	t.Helper()
+	checkStatus(t, response, http.StatusBadRequest)
+	if got := decode[map[string]string](t, response)["error"]; got != want {
+		t.Fatalf("error = %q, want %q", got, want)
+	}
+}
+
+func (f *fixture) client(redirect string) clientMetadata {
+	f.t.Helper()
+	raw, err := json.Marshal(clientMetadata{
+		Name: "Test integration", Redirects: []string{redirect},
+		Grants: []string{"authorization_code", "refresh_token"}, AuthMethod: "none",
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	response := f.request(http.MethodPost, "/register", string(raw), "application/json")
+	checkStatus(f.t, response, http.StatusCreated)
+	return decode[clientMetadata](f.t, response)
+}
+
+func (f *fixture) authenticate(token, workspace, scope string) (string, error) {
+	r := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	return f.server.Authenticate(r, workspace, scope)
+}
+
+func TestAuthorizationCodeAndGrantBinding(t *testing.T) {
+	f := newFixture(t)
+	resource := f.server.resource
+	metadata := f.request(http.MethodGet, f.server.ResourceMetadataURL(), "", "")
+	checkStatus(t, metadata, http.StatusOK)
+	if got := decode[map[string]any](t, metadata)["resource"]; got != resource {
+		t.Fatalf("resource metadata = %v, want %v", got, resource)
+	}
+	redirect := "http://127.0.0.1:8765/callback"
+	client := f.client(redirect)
+	verifier := strings.Repeat("a", 43)
+	query := url.Values{
+		"client_id": {client.ID}, "resource": {resource}, "response_type": {"code"},
+		"code_challenge": {challengeFor(verifier)}, "code_challenge_method": {"S256"},
+		"redirect_uri": {redirect}, "scope": {"state:read state:write"}, "state": {"client-state"},
+	}
+	query.Set("redirect_uri", "http://127.0.0.1:8766/callback")
+	rejected := f.request(http.MethodGet, "/authorize?"+query.Encode(), "", "")
+	checkFailure(t, rejected, "invalid_request")
+	if rejected.Header().Get("Location") != "" {
+		t.Fatal("unregistered redirect was followed")
+	}
+	query.Set("redirect_uri", redirect)
+	query.Set("code_challenge_method", "plain")
+	rejected = f.request(http.MethodGet, "/authorize?"+query.Encode(), "", "")
+	checkStatus(t, rejected, http.StatusSeeOther)
+	if !strings.Contains(rejected.Header().Get("Location"), "error=invalid_request") {
+		t.Fatal("plain PKCE did not fail")
+	}
+	query.Set("code_challenge_method", "S256")
+	screen := f.request(http.MethodGet, "/authorize?"+query.Encode(), "", "")
+	checkStatus(t, screen, http.StatusOK)
+	re := regexp.MustCompile(`name="request" value="([^"]+)"`)
+	match := re.FindStringSubmatch(screen.Body.String())
+	if len(match) != 2 {
+		t.Fatalf("approval request missing: %s", screen.Body)
+	}
+	approval := url.Values{
+		"request": {match[1]}, "csrf": {"wrong"}, "action": {"approve"},
+		"agent_name": {"Desktop"}, "scope": {"state:read"}, "workspace": {"personal"},
+	}
+	checkStatus(t, f.post("/authorize", approval), http.StatusForbidden)
+	approval.Set("csrf", "test-csrf")
+	approval.Set("workspace", "not-a-member")
+	checkStatus(t, f.post("/authorize", approval), http.StatusForbidden)
+	approval.Set("workspace", "personal")
+	approved := f.post("/authorize", approval)
+	checkStatus(t, approved, http.StatusSeeOther)
+	location, err := url.Parse(approved.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if location.Host != "127.0.0.1:8765" || location.Query().Get("state") != "client-state" || location.Query().Get("iss") != f.server.issuer {
+		t.Fatalf("invalid callback %s", location)
+	}
+	code := location.Query().Get("code")
+	checkFailure(t, f.post("/authorize", approval), "invalid_request")
+	exchange := url.Values{
+		"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {strings.Repeat("b", 43)},
+		"client_id": {client.ID}, "redirect_uri": {redirect}, "resource": {resource},
+	}
+	checkFailure(t, f.post("/token", exchange), "invalid_grant")
+	exchange.Set("code_verifier", verifier)
+	exchange.Set("resource", f.server.issuer+"/different")
+	checkFailure(t, f.post("/token", exchange), "invalid_target")
+	exchange.Set("resource", resource)
+	exchange.Set("client_id", "other-client")
+	checkFailure(t, f.post("/token", exchange), "invalid_grant")
+	exchange.Set("client_id", client.ID)
+	response := f.post("/token", exchange)
+	checkStatus(t, response, http.StatusOK)
+	tokens := decode[tokenResponse](t, response)
+	if tokens.ExpiresIn != 3600 || tokens.Scope != "state:read" || tokens.AgentName != "Desktop" ||
+		len(tokens.Workspaces) != 1 || tokens.Workspaces[0] != "personal" || tokens.RefreshToken == "" {
+		t.Fatal("incorrect token binding")
+	}
+	if agent, err := f.authenticate(tokens.AccessToken, "personal", "state:read"); err != nil || agent != tokens.AgentID {
+		t.Fatalf("authorization failed: %v", err)
+	}
+	for _, denied := range [][2]string{{"personal", "state:write"}, {"other", "state:read"}} {
+		if _, err := f.authenticate(tokens.AccessToken, denied[0], denied[1]); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("unexpected authorization %v: %v", denied, err)
+		}
+	}
+	if _, err := f.authenticate(tokens.RefreshToken, "personal", "state:read"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("refresh token used as bearer")
+	}
+	var stored string
+	if err := f.db.QueryRow("SELECT hash FROM qw_oauth_tokens WHERE kind='access'").Scan(&stored); err != nil || stored != digest(tokens.AccessToken) {
+		t.Fatalf("token was not stored by digest: %v", err)
+	}
+	checkFailure(t, f.post("/token", exchange), "invalid_grant")
+	if _, err := f.authenticate(tokens.AccessToken, "personal", "state:read"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("authorization code replay did not retire the token family")
+	}
+}
+
+func (f *fixture) approveDevice(name string) (tokenResponse, url.Values) {
+	f.t.Helper()
+	request := url.Values{
+		"client_id": {cliClient}, "resource": {f.server.resource},
+		"scope": {"state:read state:write"}, "workspace": {"personal"}, "agent_name": {name},
+	}
+	recorded := f.post("/device_authorization", request)
+	checkStatus(f.t, recorded, http.StatusOK)
+	device := decode[struct {
+		Device string `json:"device_code"`
+		User string `json:"user_code"`
+		Verification string `json:"verification_uri_complete"`
+		Interval int `json:"interval"`
+	}](f.t, recorded)
+	if device.Interval != pollInterval {
+		f.t.Fatal("incorrect polling interval")
+	}
+	poll := url.Values{
+		"grant_type": {deviceGrant}, "device_code": {device.Device},
+		"client_id": {cliClient}, "resource": {f.server.resource},
+	}
+	checkFailure(f.t, f.post("/token", poll), "slow_down")
+	f.now = f.now.Add(10*time.Second)
+	checkFailure(f.t, f.post("/token", poll), "authorization_pending")
+	checkStatus(f.t, f.request(http.MethodGet, device.Verification, "", ""), http.StatusOK)
+	checkStatus(f.t, f.post("/device", url.Values{
+		"request": {device.User}, "csrf": {"test-csrf"}, "action": {"approve"},
+		"agent_name": {name}, "scope": {"state:read", "state:write"}, "workspace": {"personal"},
+	}), http.StatusOK)
+	f.now = f.now.Add(10*time.Second)
+	issued := f.post("/token", poll)
+	checkStatus(f.t, issued, http.StatusOK)
+	checkFailure(f.t, f.post("/token", poll), "invalid_grant")
+	return decode[tokenResponse](f.t, issued), url.Values{
+		"grant_type": {"refresh_token"}, "client_id": {cliClient}, "resource": {f.server.resource},
+	}
+}
+
+func TestDeviceRefreshReplayAndWorkspaceRole(t *testing.T) {
+	f := newFixture(t)
+	first, refresh := f.approveDevice("Laptop")
+	refresh.Set("refresh_token", first.RefreshToken)
+	secondRequest := f.post("/token", refresh)
+	checkStatus(t, secondRequest, http.StatusOK)
+	second := decode[tokenResponse](t, secondRequest)
+	if second.RefreshToken == first.RefreshToken || second.AccessToken == first.AccessToken || second.AgentID != first.AgentID {
+		t.Fatal("refresh did not rotate credentials for the original agent")
+	}
+	checkFailure(t, f.post("/token", refresh), "invalid_grant")
+	refresh.Set("refresh_token", second.RefreshToken)
+	checkFailure(t, f.post("/token", refresh), "invalid_grant")
+	if _, err := f.authenticate(second.AccessToken, "personal", "state:read"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("rotated access token survived a refresh replay")
+	}
+	reauthorized, _ := f.approveDevice("Laptop")
+	if reauthorized.AgentID != first.AgentID {
+		t.Fatal("reauthorization did not preserve the agent identity")
+	}
+	f.member("personal", "owner-id", "viewer")
+	if _, err := f.authenticate(reauthorized.AccessToken, "personal", "state:write"); !errors.Is(err, ErrForbidden) {
+		t.Fatal("permission downgrade did not revoke writes")
+	}
+	if _, err := f.authenticate(reauthorized.AccessToken, "personal", "state:read"); err != nil {
+		t.Fatalf("viewer lost read access: %v", err)
+	}
+	checkStatus(t, f.post("/agents", url.Values{
+		"csrf": {"test-csrf"}, "action": {"revoke"}, "agent_id": {reauthorized.AgentID},
+	}), http.StatusSeeOther)
+	if _, err := f.authenticate(reauthorized.AccessToken, "personal", "state:read"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("browser agent revocation did not take effect")
+	}
+}
+
+func TestConcurrentRefreshRetiresFamily(t *testing.T) {
+	f := newFixture(t)
+	creds, fields := f.approveDevice("Runner")
+	fields.Set("refresh_token", creds.RefreshToken)
+	var calls sync.WaitGroup
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		calls.Go(func() { responses <- f.post("/token", fields) })
+	}
+	calls.Wait()
+	close(responses)
+	var success, conflict int
+	for response := range responses {
+		switch response.Code {
+		case http.StatusOK:
+			success++
+			next := decode[tokenResponse](t, response)
+			if _, err := f.authenticate(next.AccessToken, "personal", "state:read"); !errors.Is(err, ErrUnauthorized) {
+				t.Fatal("credentials survived concurrent refresh replay")
+			}
+		case http.StatusBadRequest:
+			checkFailure(t, response, "invalid_grant")
+			conflict++
+		default:
+			t.Fatalf("refresh failed with %d: %s", response.Code, response.Body)
+		}
+	}
+	if success != 1 || conflict != 1 {
+		t.Fatalf("refresh successes = %d, conflicts = %d", success, conflict)
+	}
+}
+
+func TestWorkspaceCreationAndInvitationAuthorization(t *testing.T) {
+	f := newFixture(t)
+	newWorkspace := url.Values{"csrf": {"test-csrf"}, "action": {"workspace"}, "workspace": {"team"}}
+	checkStatus(t, f.post("/agents", newWorkspace), http.StatusSeeOther)
+	checkStatus(t, f.post("/agents", newWorkspace), http.StatusConflict)
+	if err := f.server.CanInvite(context.Background(), "owner-id", "team"); err != nil {
+		t.Fatal(err)
+	}
+	for _, workspace := range []string{"personal", "other", "nonexistent"} {
+		if err := f.server.CanInvite(context.Background(), "owner-id", workspace); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("unexpected invite permission for %s: %v", workspace, err)
+		}
+	}
+	f.server.SetIdentity(fakeIdentity{id: "member-id"})
+	newWorkspace.Set("workspace", "new-team")
+	checkStatus(t, f.post("/agents", newWorkspace), http.StatusForbidden)
+}
+
+func TestClientDocumentAddressPolicyAndRedirects(t *testing.T) {
+	for _, raw := range []string{"127.0.0.1", "169.254.169.254", "10.0.0.1", "100.64.0.1", "192.0.2.1", "::ffff:127.0.0.1", "fc00::1", "64:ff9b::a00:1", "2001:db8::1"} {
+		if publicIP(netip.MustParseAddr(raw)) {
+			t.Errorf("nonpublic address accepted: %s", raw)
+		}
+	}
+	for _, raw := range []string{"8.8.8.8", "2606:4700:4700::1111"} {
+		if !publicIP(netip.MustParseAddr(raw)) {
+			t.Errorf("public address blocked: %s", raw)
+		}
+	}
+	for _, redirect := range []string{"http://localhost:8912/cb", "http://127.0.0.1:8912/cb", "http://[::1]:8912/cb"} {
+		if !validRedirect(redirect, true) {
+			t.Errorf("loopback redirect blocked: %s", redirect)
+		}
+	}
+	for _, redirect := range []string{"http://example.com/cb", "http://localhost.example.com/cb", "https://example.com/cb",
+		"http://localhost:8912/cb#fragment", "http://user@localhost:8912/cb", "http://localhost:999999/cb"} {
+		if validRedirect(redirect, true) {
+			t.Errorf("unsafe native redirect accepted: %s", redirect)
+		}
+	}
+}
