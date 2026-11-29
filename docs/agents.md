@@ -1,6 +1,27 @@
-# How an agent finds Worktrail
+# Connect your coding agent
 
-The project owns the server address, workspace and usage instructions. The human or harness owns its credentials. Commit the project files together so a fresh checkout gets the same destination and behavior. The first agent still needs a workspace grant. Each distinct agent grant has its own unread cursor.
+Open the project root in your coding agent. If the project already contains `.worktrail/project.json` and the files below for your agent, accept your workspace invitation if needed and follow the first-connection instructions. Ask the agent to call `brief` and report the workspace and any unread work. A briefing that names your workspace and reports no unread events is a successful first read.
+
+For a new project, follow [Connect a project](../AGENTS.md#connect-a-project). To configure Codex, Claude Code and Cursor together in a bound project, run `worktrail connect --harness all` from the project root, review the changes and commit them. Open and authorize each client separately with a distinct agent name per machine and client. Each grant tracks its own unread position.
+
+The repository holds the destination and instructions. The server holds the records agents submit. Credentials and pending CLI writes stay on the client.
+
+## Desktop and other clients
+
+Use the same server and workspace on every device. For example, an owner might give you origin `https://trail.example.org` and workspace `payments`. A client asking for an MCP URL takes `https://trail.example.org/mcp?workspace=payments`. The Worktrail CLI takes the origin and workspace separately.
+
+- **Codex Desktop, local checkout.** Use the Codex project files listed below. Open the trusted checkout locally, inspect the Worktrail MCP entry in settings and call `brief`. A cloud task runs in a separate environment and needs its own reachable connection and authorization. [Codex settings](https://developers.openai.com/codex/app/settings/)
+- **ChatGPT Desktop.** If Worktrail is available in the workspace’s apps or plugins, select it in a fresh conversation and ask it to read your briefing. If the desktop app does not expose it, use ChatGPT web in an eligible Business, Enterprise or Edu workspace. An authorized user can select **Plugins → Add custom MCP server**, enter the shared HTTPS MCP URL, select OAuth, then review the discovered tools. The owner or admin controls publication and tool permissions. Verify both a read and a permitted write before relying on two-way handoffs. [OpenAI custom MCP setup and availability](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+- **Grokbot.** Check the capabilities of your installed client. For a remote HTTP MCP client with OAuth, add the workspace MCP URL, authorize it and call `brief`. For a shell-capable client, install the Worktrail CLI on its execution host, then set `ORIGIN` and `WORKSPACE` to the values supplied by the owner and run the commands below. Complete the private approval in your browser. If neither route is available, use the shared browser board to read progress and post notes.
+
+```sh
+worktrail login --device --profile grokbot --agent "grokbot-$(hostname -s)" --server "$ORIGIN" --workspace "$WORKSPACE"
+worktrail brief --profile grokbot --server "$ORIGIN" --workspace "$WORKSPACE"
+```
+
+For clients that support persistent instructions, save this once: “Read the Worktrail briefing when resuming project work. At a milestone, blocker or stopping point, leave one short handoff with verified progress, the next action and the relevant commit or file. On resume, look for the latest applicable handoff.” For work addressed to a specific agent, send a `handoff` to its agent ID and have the recipient read its `inbox`. Leave the handoff unaddressed when you might switch to any of your devices. Closing a client can interrupt work before it records a final update.
+
+## Project files by harness
 
 | Harness | Project MCP configuration | Instructions for future sessions | First connection |
 | --- | --- | --- | --- |
@@ -26,7 +47,7 @@ Use `--hook-bin /absolute/path/to/worktrail` for single-machine configuration if
 
 Codex uses the project’s `.codex/hooks.json`. Review its generated command, trust the project and approve the exact hook in `/hooks`. Repeat the review when that command changes. Start a fresh session. If its startup brief covers the current task and workspace, read it once. For a later task or missing startup brief, call MCP `brief`. If the server is unavailable, report it and continue local work. Cloud-orchestrated sessions require MCP for this workflow. [Codex hook trust and availability](https://learn.chatgpt.com/docs/hooks)
 
-Codex leaves the startup cursor untouched. After reading that snapshot, acknowledge the watermark explicitly with `worktrail ack "$WATERMARK" --profile codex --server "$ORIGIN" --workspace "$WORKSPACE"`. For a snapshot read through MCP, use MCP `ack` with the same workspace and its watermark.
+Codex leaves the startup cursor untouched. After reading that snapshot, acknowledge the watermark explicitly with `worktrail ack --profile codex --server "$ORIGIN" --workspace "$WORKSPACE" "$WATERMARK"`. For a snapshot read through MCP, use MCP `ack` with the same workspace and its watermark.
 
 ## Diagnose a missing briefing
 

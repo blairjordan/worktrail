@@ -4,7 +4,16 @@ Use the root Compose file for agents running on the same machine. It publishes t
 
 ## One machine
 
-From the repository root, run `docker compose up -d --build`, open the private owner setup link in `docker compose logs worktrail`, and use `http://localhost:8472` for the board and CLI. The local Compose volume persists across container replacement. Keep it when shutting down with `docker compose down`. [Compose volume lifecycle](https://docs.docker.com/reference/cli/docker/compose/down/)
+From a clone of the Worktrail repository, run:
+
+```sh
+docker compose up -d --build
+docker compose logs worktrail
+```
+
+Open the private owner setup link in the logs and register your passkey. Open [the local board](http://localhost:8472/board), enter `personal` and select **Connect with passkey**. You should see the workspace’s **Tasks**, **Decisions**, **Handoffs** and **Activity** views. To connect your coding agent, use origin `http://localhost:8472` and workspace `personal`. [Connect a project](../AGENTS.md#connect-a-project)
+
+The local Compose volume persists across container replacement. Keep it when shutting down with `docker compose down`. [Compose volume lifecycle](https://docs.docker.com/reference/cli/docker/compose/down/)
 
 ## Several machines
 
@@ -23,7 +32,7 @@ dc ps
 
 Reuse that hostname environment variable and shell function for subsequent commands. Keep the host online when remote agents need access. A private-network deployment needs client access to its DNS name and a certificate that every connecting browser and harness trusts.
 
-From a client machine, run these checks. The health response is `ok`. The metadata should identify `https://$WORKTRAIL_HOST/mcp` as its resource. The unauthenticated MCP response should be HTTP 401 with a `WWW-Authenticate` metadata challenge.
+On a client machine, set `WORKTRAIL_HOST` to the same hostname in that shell, then run these checks. The health response is `ok`. The metadata should identify `https://$WORKTRAIL_HOST/mcp` as its resource. The unauthenticated MCP response should be HTTP 401 with a `WWW-Authenticate` metadata challenge.
 
 ```sh
 curl -fsS "https://$WORKTRAIL_HOST/healthz"
