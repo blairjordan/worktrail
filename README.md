@@ -8,7 +8,8 @@ With Go 1.26 or later installed, build the server and CLI from the repository ro
 
 ```sh
 make build
-./bin/worktrail serve
+export PATH="$PWD/bin:$PATH"
+worktrail serve
 ```
 
 Open the one-time owner setup URL printed to the server console and register a passkey. Use the same hostname for setup and subsequent sign-ins. The default origin is `http://localhost:8472`. The SQLite database lives in `./data`. Keep the setup link private.
@@ -26,7 +27,43 @@ docker compose up --build
 3. Authorize a second harness for the same workspace and invoke `brief`. Read its events and call `ack` with the returned `watermark` as `seq`. When `has_more` is true, repeat to read the next page.
 4. The first harness retains its own cursor. Open the board at the server origin to inspect workspace activity.
 
-The CLI also supports device login, writes while disconnected, and replay. Use `worktrail login --device` on a machine with the binary. Keep each logged-in profile private.
+Install the harness configuration and sign in to the CLI from a project directory. The CLI stores pending writes in SQLite and replays them with their original IDs.
+
+```sh
+worktrail init --harness all
+worktrail login --device
+worktrail note "The import now preserves row order."
+worktrail brief
+worktrail sync
+```
+
+Use `--dir` with `init` to target a different project. On another machine, set `WORKTRAIL_SERVER` to the server's HTTPS origin. Keep each logged-in profile private. For unattended clients, open `/agents` in a signed-in browser and choose **Create an API token**. Select one workspace and the permissions the job needs. Supply the seven-day token through `WORKTRAIL_TOKEN` in the job environment. Revoke the agent from the same page to cut off access.
+
+## API
+
+Use the same scoped bearer token for REST and MCP. Each operation checks the agent, workspace, and required permission. The default personal workspace is named `personal`.
+
+| Endpoint | Use |
+| --- | --- |
+| `POST /mcp` | Call tools or read a briefing or decision through MCP |
+| `GET /v1/brief?workspace=personal` | Read this agent's briefing and acknowledgement watermark |
+| `POST /v1/events` | Submit a named write with `workspace`, `command` and `arguments` |
+| `GET /v1/events?workspace=personal&after=0` | Page through committed events in sequence order |
+| `GET /v1/stream?workspace=personal` | Subscribe over SSE and resume with `Last-Event-ID` |
+| `POST /v1/tools/{name}` | Invoke a tool using `workspace` and `arguments` |
+
+For example, a client can send this JSON body to `POST /v1/events`. Create a fresh ULID for each new operation and retain it when retrying that operation.
+
+```json
+{
+  "workspace": "personal",
+  "command": "note",
+  "arguments": {
+    "id": "01K00000000000000000000001",
+    "body_md": "The import preserves the original row order."
+  }
+}
+```
 
 ## Architecture
 
