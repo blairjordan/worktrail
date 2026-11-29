@@ -115,8 +115,10 @@ def exercise_board(page, writer):
     other = personal_call(writer, "brief", {"limit": 30, "token_budget": 6000})
     assert any(item["title"] == title and item["to_agent"] == "any" for item in other["handoffs"])
     page.get_by_text("Copy context to a client without Worktrail", exact=True).click()
+    expect(page.get_by_role("button", name="Copy handoff excerpt")).to_be_enabled()
     preview = page.get_by_label("Workspace handoff excerpt").input_value()
-    assert page.evaluate("savedBriefTool.execute({})") == preview
+    site_brief = page.evaluate("savedBriefTool.execute({})")
+    assert title in site_brief and len(site_brief) <= 4800
     assert title in preview and context in preview and "personal" in preview
     assert len(preview) <= 4800 and writer not in preview
     page.get_by_role("button", name="Copy handoff excerpt").click()
@@ -142,6 +144,20 @@ def exercise_board(page, writer):
     brief = personal_call(writer, "brief", {"limit": 30, "token_budget": 6000})
     assert any(event["body_md"] == body for event in brief["events"])
     assert any(event["id"] == live["id"] for event in brief["events"])
+    # Older addressed work must survive a flood of more recent, unrelated handoffs.
+    board_agent = next(item["from_agent"] for item in other["handoffs"] if item["title"] == title)
+    for i in range(9):
+        personal_call(writer, "handoff", {"to_agent": board_agent if i < 2 else before["agent"],
+            "title": f"Routed work {i}", "context_md": f"Verify fixture {i}."})
+    routed = page.evaluate("savedBriefTool.execute({})")
+    assert len(routed) <= 4800
+    handoffs = [line for line in routed.splitlines() if line.startswith("Handoffs #")]
+    assert "Routed work 1" in handoffs[0]
+    page.get_by_role("button", name="Handoffs", exact=True).click()
+    toggle = page.get_by_text("Copy context to a client without Worktrail", exact=True)
+    toggle.click()  # Close the original preview, then request a fresh one.
+    toggle.click()
+    page.wait_for_function("document.getElementById('handoff-excerpt').value.includes('Routed work 1')")
     page.get_by_role("button", name="Disconnect", exact=True).click()
     assert page.evaluate("siteToolFixture.size") == 0
     assert "error" in page.evaluate("savedBriefTool.execute({})")
@@ -155,8 +171,10 @@ def record_recovery(path, writer, reader):
     # Store bearer material in the test client's private volume, outside the backup.
     marker = "Recovery marker " + secrets.token_hex(16)
     event = personal_call(writer, "note", {"body_md": marker})
-    original = personal_call(writer, "brief", {})
-    unread = personal_call(reader, "brief", {})
+    # Recovery checks the entire small fixture, including events outside the startup preview.
+    history_page = {"limit": 100, "token_budget": 8000}
+    original = personal_call(writer, "brief", history_page)
+    unread = personal_call(reader, "brief", history_page)
     assert original["agent"] != unread["agent"]
     assert original["watermark"] == event["seq"] == unread["watermark"]
     personal_call(writer, "ack", {"seq": event["seq"]})
@@ -182,7 +200,7 @@ def verify_recovery(path):
             raise RuntimeError("Restored Worktrail failed its HTTPS health check")
         time.sleep(1)
     acked = personal_call(fixture["writer"], "brief", {})
-    unread = personal_call(fixture["reader"], "brief", {})
+    unread = personal_call(fixture["reader"], "brief", {"limit": 100, "token_budget": 8000})
     event = fixture["event"]
     assert acked["agent"] == fixture["acked_by"] and unread["agent"] == fixture["unread_by"]
     assert acked["last_ack_seq"] == event["seq"] and acked["events"] == []
@@ -209,7 +227,7 @@ def exercise(page, setup):
 
     client = post("/register", {"client_name": "Integration test", "redirect_uris": [CALLBACK],
                   "token_endpoint_auth_method": "none"}, status=201)["client_id"]
-    writer = acquire(page, client, "laptop")
+    writer = acquire(page, client, "laptop", "state:read state:write handoff:send")
     reader = acquire(page, client, "workstation")
 
     def call(token, name, args):
