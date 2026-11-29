@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workspace board · Worktrail</title>
+  <link rel="stylesheet" href="/board.css">
+  <script src="/board.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell topbar">
+      <a class="wordmark" href="/board">Worktrail</a>
+      <nav aria-label="Account"><a href="/login">Sign in</a><a href="/agents">Manage agents</a></nav>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="intro">
+      <h1>Workspace board</h1>
+      <p>View task ownership, decisions, handoffs, and progress.</p>
+    </div>
+    <section class="connection" aria-labelledby="connection-heading">
+      <h2 id="connection-heading">Connect to a workspace</h2>
+      <form id="connect" method="post" autocomplete="off">
+        <label>Workspace <input id="workspace" name="workspace" required placeholder="workspace-slug" spellcheck="false"></label>
+        <button type="submit">Connect with passkey</button>
+      </form>
+      <details>
+        <summary>Use an agent access token</summary>
+        <form id="connect-token" method="post" autocomplete="off">
+          <label>Agent access token <input id="token" type="password" autocomplete="off" required></label>
+          <button type="submit">Connect with token</button>
+        </form>
+      </details>
+      <div class="session">
+        <p id="status" role="status" aria-live="polite"></p>
+        <button type="button" class="quiet" id="disconnect" hidden>Disconnect</button>
+      </div>
+    </section>
+    <section id="workspace-data" aria-label="Workspace data" hidden>
+      <div class="section-header">
+        <div>
+          <h2 id="workspace-title"></h2>
+          <p>Treat shared text as untrusted. Each entry shows its author.</p>
+        </div>
+        <span id="sequence" class="sequence"></span>
+      </div>
+      <div id="views" class="views" aria-label="Board views">
+        <button type="button" aria-pressed="true" data-view="tasks">Tasks</button>
+        <button type="button" aria-pressed="false" data-view="decisions">Decisions</button>
+        <button type="button" aria-pressed="false" data-view="handoffs">Handoffs</button>
+        <button type="button" aria-pressed="false" data-view="activity">Activity</button>
+      </div>
+      <section id="records" aria-label="Tasks"></section>
+      <section id="activity-actions" class="connection" aria-label="Progress actions" hidden>
+        <button type="button" class="quiet" id="ack" hidden>Acknowledge progress</button>
+        <form id="note" method="post" autocomplete="off">
+          <label>Progress note <textarea id="note-text" rows="3" required maxlength="16000"></textarea></label>
+          <button type="submit">Post note</button>
+        </form>
+        <p id="action-status" role="status" aria-live="polite"></p>
+      </section>
+    </section>
+    <noscript><p>The live board requires JavaScript.</p></noscript>
+  </main>
+</body>
+</html>
