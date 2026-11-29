@@ -83,6 +83,18 @@ Set `--public-url https://your-host.example` behind a TLS reverse proxy. Preserv
 
 For PostgreSQL, provide the DSN through `WORKTRAIL_POSTGRES_DSN` and use a database dedicated to the installation. Use a verified TLS connection for a remote database. Protect database backups and volumes as you would the original workspace and identity data. For SQLite, use a consistent online backup or stop the server before copying the database and its WAL files.
 
+## Reliability and performance
+
+The recovery tests interrupt an event transaction and check rollback of its event, projection and search index. The SQLite backup test restores a live database snapshot, reopens it, and verifies the event history, both agents’ cursors and replay behavior.
+
+To compare storage changes on the same machine, run the benchmark several times.
+
+```sh
+go test ./internal/state -run '^$' -bench '^BenchmarkSQLiteWorkspace$' -benchmem -count=5
+```
+
+The fixture contains 2,020 events. The briefing reads 20 unacknowledged events and 20 current records. The search requests 25 matches from an 80-match result set. Both measurements exclude HTTP, authentication, and wire encoding. Compare the same fixture, hardware and Go version. For reports of missed decisions, retain a synthetic query and expected decision ID alongside the latency measurements.
+
 ## Develop
 
 Run `make test-local` from the repo root for the full stack. Docker Compose builds the test runner, starts an isolated PostgreSQL instance, runs Go vet and the race-enabled component suites, then runs the browser workflow once against SQLite and once against PostgreSQL. Chromium supplies a virtual passkey. Each run gets a fresh database and network, and the test services can only communicate locally. The first build downloads public dependencies and images.
