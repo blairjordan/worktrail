@@ -9,7 +9,12 @@ fi
 umask 077
 scratch=$(mktemp -d)
 server_pid=
+metrics_pid=
 cleanup() {
+  if [[ -n "$metrics_pid" ]]; then
+    kill "$metrics_pid" 2>/dev/null || true
+    wait "$metrics_pid" 2>/dev/null || true
+  fi
   if [[ -n "$server_pid" ]]; then
     kill "$server_pid" 2>/dev/null || true
     wait "$server_pid" 2>/dev/null || true
@@ -47,7 +52,7 @@ export WORKTRAIL_MODEL_NAME=worktrail-local
 LD_LIBRARY_PATH="$(dirname "$server"):${LD_LIBRARY_PATH:-}" "$server" \
   --model "$scratch/$model" --alias "$WORKTRAIL_MODEL_NAME" \
   --host 127.0.0.1 --port 18081 --ctx-size 32768 --parallel 1 \
-  --jinja --temp 0 --seed 17 --no-webui >"$scratch/model.log" 2>&1 &
+  --metrics --n-predict 512 --jinja --temp 0 --seed 17 --no-webui >"$scratch/model.log" 2>&1 &
 server_pid=$!
 for ((attempt=0; attempt<120; attempt++)); do
   if ! kill -0 "$server_pid" 2>/dev/null; then
@@ -63,4 +68,19 @@ done
 curl --fail --silent --max-time 2 "$WORKTRAIL_MODEL_URL/models" | \
   jq -e --arg model "$WORKTRAIL_MODEL_NAME" 'any(.data[]; .id == $model)' >/dev/null
 echo "Local llama.cpp $release is serving the checksum-verified Qwen3-4B-Instruct-2507 model."
-timeout --signal=TERM --kill-after=15s 20m "$@"
+# Print numeric counters only. Slot state, model logs and client output may contain prompts.
+metrics() {
+  curl -fsS --max-time 4 http://127.0.0.1:18081/metrics 2>/dev/null |
+    awk -v elapsed="$SECONDS" '
+      $1 ~ /^llamacpp:(prompt_tokens_total|tokens_predicted_total|requests_processing|requests_deferred|n_decode_total)$/ && $2 ~ /^[0-9.+eE-]+$/ {
+        fields = fields " " $1 "=" $2
+      }
+      END { if (fields != "") print "Model elapsed_s=" elapsed fields }
+    '
+}
+(while sleep 45; do metrics || true; done) &
+metrics_pid=$!
+result=0
+timeout --signal=TERM --kill-after=15s 20m "$@" || result=$?
+metrics || true
+exit "$result"
