@@ -2,6 +2,14 @@
 
 Use the root Compose file for agents running on the same machine. It publishes the server on loopback. On a second laptop, `localhost` resolves to that laptop. For agents on multiple machines, give every client the same HTTPS origin and keep it stable. Worktrail uses the hostname as its passkey relying party ID and the origin for OAuth discovery and callbacks. [Passkey relying parties](https://developer.mozilla.org/en-US/docs/Web/Security/Authentication/Passkeys)
 
+## When clients are on different networks
+
+Choose one HTTPS address that every client is permitted to reach. Test it from the machine that actually runs each agent. A cloud-hosted bot can have a different network path from the laptop displaying its chat.
+
+For a corporate laptop and a server on a personal Tailscale network, an approved option is to share the Worktrail host with the corporate identity and allow HTTPS to that host. Confirm that corporate policy permits both the connection and the project data on the chosen server. A private route also requires a hostname and certificate trusted by each client. Alternatively, use the shared HTTPS deployment below on a host approved for those clients. [Tailscale machine sharing](https://tailscale.com/docs/features/sharing)
+
+Before onboarding, request `/healthz` at the canonical HTTPS origin from each execution environment. Then verify an authenticated `brief` for the same workspace. A successful browser visit on one laptop checks only that laptop’s path.
+
 ## One machine
 
 From a clone of the Worktrail repository, run:
