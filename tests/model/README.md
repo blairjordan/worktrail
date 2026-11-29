@@ -1,0 +1,13 @@
+# Run the Codex check with local model weights
+
+On an Ubuntu x64 host, install the released Codex CLI used by the harness, build `bin/worktrail`, and install the Python Playwright package and Chromium. The runtime wrapper needs Bash, curl, jq, tar, sha256sum and GNU timeout. Allow several gigabytes of free disk and memory. It downloads a 2.5 GB model for each run.
+
+```sh
+bash tests/model/run.sh python3 tests/harness/codex_smoke.py \
+  --local-model-url http://127.0.0.1:18081/v1 \
+  --model worktrail-local --timeout 900
+```
+
+The wrapper starts a single CPU inference slot on loopback. The harness gives the released Codex CLI a project configured for Worktrail. A separate agent has recorded a fresh random marker in the workspace. The test requires a successful MCP brief call returning that marker, the marker in the agent’s answer, and an unchanged acknowledgement cursor. Model choice and tool calls come from the real local inference process. This exercises one model, prompt and harness version. Provider credentials are unnecessary. Hosted-runner time and download bandwidth depend on the runner account.
+
+The runtime is the Ubuntu CPU build of llama.cpp release b12754, verified against the release’s asset digest. Model bytes are pinned by SHA-256. The wrapper deletes the temporary downloads and private inference log on exit. [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases/tag/b12754) · [Responses endpoint](https://github.com/ggml-org/llama.cpp/blob/b12754/tools/server/README.md) · [Qwen model and checksum](https://huggingface.co/lmstudio-community/Qwen3-4B-Instruct-2507-GGUF/blob/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf)
