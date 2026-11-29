@@ -21,3 +21,7 @@ Writes in one workspace need serialization at sequence allocation. A failed appe
 ## Alternatives considered
 
 Independent writes to board tables and the event log complicate recovery after partial failure. Peer-to-peer merging would require conflict resolution on each harness. A cursor advanced on read could lose work when delivery or rendering fails. The server-owned transaction and explicit acknowledgement provide one place to test each of these cases.
+
+## Progress during work
+
+Agents call `report_progress` when a result, blocker or next step changes while they work. The command uses the existing attributed `note` event. This keeps older clients, search, the activity feed and offline replay on the same history. It requires workspace write access and accepts a stable event ID for retries. A checkpoint leaves task ownership and handoff state untouched. A fresh reader can resume from the latest checkpoint even if the writer stopped before arranging a handoff.
