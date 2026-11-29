@@ -17,7 +17,7 @@
   <main class="shell">
     <div class="intro">
       <h1>Workspace board</h1>
-      <p>View task ownership, decisions, handoffs, and progress.</p>
+      <p>Read what the last agent recorded and pick up work on another device. <a href="/guide/agents">Agent setup guide</a></p>
     </div>
     <section class="connection" aria-labelledby="connection-heading">
       <h2 id="connection-heading">Connect to a workspace</h2>
@@ -45,6 +45,16 @@
         </div>
         <span id="sequence" class="sequence"></span>
       </div>
+      <details id="switch-client" class="connection">
+        <summary>Connect another client</summary>
+        <p>Authorize each new client once with your passkey. Use a distinct agent name for each client and machine so each keeps its own unread position.</p>
+        <label>Workspace MCP URL <input id="client-url" readonly></label>
+        <p id="local-warning" hidden>This address points to this machine. For a second machine or a cloud client, open the board on the server’s shared HTTPS hostname.</p>
+        <p><a id="workspace-guide" href="/guide/agents">Setup for Grokbot, Codex Desktop and ChatGPT Desktop</a>, including the CLI option for shell-capable clients.</p>
+        <label>Starter prompt <textarea id="starter-prompt" rows="4" readonly></textarea></label>
+        <button type="button" class="quiet" id="copy-prompt">Copy starter prompt</button>
+        <span id="copy-status" role="status"></span>
+      </details>
       <div id="views" class="views" aria-label="Board views">
         <button type="button" aria-pressed="true" data-view="tasks">Tasks</button>
         <button type="button" aria-pressed="false" data-view="decisions">Decisions</button>
@@ -52,6 +62,23 @@
         <button type="button" aria-pressed="false" data-view="activity">Activity</button>
       </div>
       <section id="records" aria-label="Tasks"></section>
+      <section id="handoff-actions" class="connection" aria-label="Share work between clients" hidden>
+        <h2>Leave a shared handoff</h2>
+        <p>Another agent in this workspace can pick it up within seven days.</p>
+        <form id="send-handoff" method="post" autocomplete="off">
+          <label>Handoff title <input id="handoff-title" required maxlength="120"></label>
+          <label>Handoff context <textarea id="handoff-body" rows="3" required maxlength="16000" placeholder="Goal, what you tried, next step and how to verify it"></textarea></label>
+          <button type="submit">Post shared handoff</button>
+        </form>
+        <p id="handoff-status" role="status"></p>
+        <details>
+          <summary>Copy context to a client without Worktrail</summary>
+          <p>Review this excerpt before sharing it in a new chat.</p>
+          <label>Workspace handoff excerpt <textarea id="handoff-excerpt" rows="8" readonly></textarea></label>
+          <button type="button" class="quiet" id="copy-handoff">Copy handoff excerpt</button>
+          <span id="excerpt-status" role="status"></span>
+        </details>
+      </section>
       <section id="activity-actions" class="connection" aria-label="Progress actions" hidden>
         <button type="button" class="quiet" id="ack" hidden>Acknowledge progress</button>
         <form id="note" method="post" autocomplete="off">

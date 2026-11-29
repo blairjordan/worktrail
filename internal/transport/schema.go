@@ -31,8 +31,8 @@ var refs = map[string]any{
 var limit = field("integer", "Maximum items to return.")
 
 var toolSpecs = map[string]toolSpec{
-	"brief": {"Read the workspace snapshot and an attributed progress page. Explicitly acknowledge only progress you read.", true,
-		map[string]any{"limit": limit, "token_budget": field("integer", "Budget for the returned progress page.")}, nil},
+	"brief": {"Start with the default compact brief. Resume the relevant handoff. Use event_detail for details by seq. Acknowledge only progress you read.", true,
+		map[string]any{"limit": limit, "token_budget": field("integer", "Request an expanded brief with this approximate token budget.")}, nil},
 	"ack": {"Acknowledge the progress sequence through which you have read.", false,
 		map[string]any{"seq": field("integer", "Contiguous progress watermark from a brief.")}, []string{"seq"}},
 	"note": {"Append an attributed progress note to the workspace.", false,
@@ -53,7 +53,9 @@ var toolSpecs = map[string]toolSpec{
 	"handoff_allow": {"Restrict which agent IDs may hand off work to your agent.", false,
 		map[string]any{"id": eventID, "senders": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}, []string{"senders"}},
 	"search": {"Search attributed workspace content.", true,
-		map[string]any{"query": field("string", "Search terms."), "limit": limit}, []string{"query"}},
+		map[string]any{"query": field("string", "Search terms."), "limit": limit, "after": field("integer", "Continue after this event sequence.")}, []string{"query"}},
+	"event_detail": {"Read a page of one event by event_id or seq (including a record’s source_seq). Pass next_offset for more.", true,
+		map[string]any{"event_id": field("string", "Event ID; omit when using seq."), "seq": field("integer", "Event sequence; omit when using event_id."), "offset": field("integer", "UTF-8 byte offset from the prior page.")}, nil},
 	"events": {"Read workspace events after a sequence number.", true,
 		map[string]any{"after": field("integer", "Last event sequence already observed."), "limit": limit}, nil},
 	"redact": {"Redact an event's shared content while preserving its audit metadata.", false,

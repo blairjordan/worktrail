@@ -60,6 +60,7 @@ func register(mux *http.ServeMux, store commandStore, identity authenticator, is
 	}
 	mux.HandleFunc("GET /{$}", s.board)
 	mux.HandleFunc("GET /board", s.board)
+	mux.HandleFunc("GET /guide/agents", s.agentGuide)
 	mux.HandleFunc("GET /board.js", s.boardScript)
 	mux.HandleFunc("GET /board.css", s.boardStyle)
 }

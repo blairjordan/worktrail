@@ -290,3 +290,51 @@ func TestSSEReplaysBySequenceAndStopsForRevokedToken(t *testing.T) {
 		t.Fatalf("revoked connection did not close cleanly: %v", err)
 	}
 }
+
+func TestMCPBriefKeepsStructuredDataAndLimitsText(t *testing.T) {
+	const marker = "Keep row order"
+	shared := state.Brief{Workspace: "team", Agent: "reader", Watermark: 3, LatestSeq: 3,
+		Handoffs: []state.Record{{ID: "next", Kind: "handoff", SourceSeq: 1, Title: "Import", FromAgent: "writer", ToAgent: "any", ContextMD: "Next: verify the import"}},
+		Events: []state.Event{
+			{Seq: 2, ID: "note-2", Kind: "note", Agent: "writer", BodyMD: marker},
+			{Seq: 3, ID: "note-3", Kind: "note", Agent: "writer", BodyMD: strings.Repeat("☀", 1024)},
+		},
+	}
+	store := toolFunc(func(context.Context, string, string, string, map[string]any) (any, error) { return shared, nil })
+	result := postJSON(muxFor(store, &fakeIdentity{}), "/mcp?workspace=team",
+		`{"jsonrpc":"2.0","id":"call","method":"tools/call","params":{"name":"brief"}}`, nil)
+	var envelope struct {
+		Result struct {
+			Content           []struct{ Text string }
+			StructuredContent struct {
+				Data      state.Brief
+				Untrusted bool
+			}
+		}
+	}
+	if err := json.Unmarshal(result.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	got := envelope.Result
+	if len(got.Content) != 1 || !got.StructuredContent.Untrusted || len(got.StructuredContent.Data.Events) != 2 ||
+		got.StructuredContent.Data.Events[1].BodyMD != shared.Events[1].BodyMD {
+		t.Fatal("structured content lost event detail or trust metadata")
+	}
+	text := got.Content[0].Text
+	for _, required := range []string{marker, "writer", "Next: verify the import", "event_detail(seq)", "brief through 3"} {
+		if !strings.Contains(text, required) {
+			t.Errorf("missing %q in preview: %s", required, text)
+		}
+	}
+	if len(text) > 1800 || strings.Contains(text, shared.Events[1].BodyMD) {
+		t.Fatal("text preview repeated the full event")
+	}
+	// Compare the wire representation for the same brief before reducing the text copy.
+	data := map[string]any{"data": shared, "workspace": "team", "untrusted": true}
+	legacy := httptest.NewRecorder()
+	toolResult(legacy, json.RawMessage(`"call"`), data, "", false, false)
+	t.Logf("MCP response %d bytes vs duplicated JSON %d bytes; model text %d bytes", result.Body.Len(), legacy.Body.Len(), len(text))
+	if result.Body.Len() >= legacy.Body.Len() {
+		t.Fatal("bounded text should reduce serialized response size")
+	}
+}

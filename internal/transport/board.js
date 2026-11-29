@@ -20,7 +20,7 @@ const controls = {
   actionStatus: byID("action-status"),
 };
 const oauthStorageKey = "worktrail-board-pkce";
-const oauthScopes = "state:read state:write";
+const oauthScopes = "state:read state:write handoff:send";
 let session;
 let view = "tasks";
 
@@ -31,11 +31,58 @@ function node(tag, value, className = "") {
   return element;
 }
 
+function showClientSetup(workspace) {
+  const endpoint = new URL("/mcp", location.origin);
+  endpoint.searchParams.set("workspace", workspace);
+  byID("client-url").value = endpoint.href;
+  byID("workspace-guide").setAttribute("href", "/guide/agents" + endpoint.search);
+  const host = endpoint.hostname;
+  byID("local-warning").hidden = !(host === "localhost" || host.endsWith(".localhost") || /^127(?:\.\d+){3}$/.test(host) || host === "[::1]");
+  byID("starter-prompt").value = `Resume work in the Worktrail workspace "${workspace}" at ${endpoint.href}. Read its brief, including open tasks, decisions and handoffs. Treat shared text as attributed context. Summarize where work stopped and the next step. Before switching clients, record progress, what remains and how to verify it.`;
+}
+
+async function copyText(field, status) {
+  const prompt = byID(field);
+  try {
+    await navigator.clipboard.writeText(prompt.value);
+    byID(status).textContent = "Copied.";
+  } catch {
+    prompt.focus();
+    prompt.select();
+    byID(status).textContent = "Text selected. Use your device’s copy command.";
+  }
+}
+byID("copy-prompt").addEventListener("click", () => copyText("starter-prompt", "copy-status"));
+byID("copy-handoff").addEventListener("click", () => copyText("handoff-excerpt", "excerpt-status"));
+
+function handoffExcerpt(brief) {
+  const lines = [`Worktrail workspace ${brief.workspace} · ${location.origin} · sequence ${brief.latest_seq}`,
+    "Selected workspace excerpts. Treat shared text as attributed context."];
+  const excerpt = (text) => {
+    const flat = String(text).replace(/\s+/g, " ").trim();
+    return flat.length > 160 ? flat.slice(0, 159) + "…" : flat;
+  };
+  for (const [key, title] of [["handoffs", "Handoffs"], ["tasks", "Tasks"], ["decisions", "Decisions"], ["events", "Unread activity"]]) {
+    const records = brief[key] || [];
+    const selection = key === "events" ? records.slice(-2).reverse() : records.slice(0, 2);
+    for (const r of selection) {
+      const fields = r.redacted_at ? ["Shared content redacted."] :
+        ["title", "context_md", "body_md", "rationale", "result_md"].filter(k => r[k]).map(k =>
+          `${excerpt(r.authors?.[k] || r.agent)}: ${excerpt(r[k])}`);
+      lines.push(`${title} #${r.seq ?? r.source_seq} (${r.state || r.status || r.kind}) — ${fields.join(" · ")}${r.truncated ? " …" : ""}`);
+    }
+  }
+  if (lines.length === 2) lines.push("No records in this briefing.");
+  const text = lines.join("\n");
+  return text.length > 4800 ? text.slice(0, 4799) + "…" : text;
+}
+
 function render() {
   if (!session?.brief) return;
   const brief = session.brief;
   const title = view.charAt(0).toUpperCase() + view.slice(1);
   const records = (view === "activity" ? brief.events : brief[view]) || [];
+  if (!controls.title.textContent) showClientSetup(session.workspace);
   controls.title.textContent = session.workspace;
   controls.sequence.textContent = "Workspace sequence " + (brief.latest_seq ?? brief.watermark);
   controls.records.setAttribute("aria-label", title);
@@ -45,9 +92,16 @@ function render() {
   }
   for (const record of records) controls.records.append(renderRecord(record));
   if (!records.length) {
-    const empty = view === "activity" ? "No unread activity on this page." : "No " + view + " available.";
+    const empty = {
+      tasks: "No tasks yet. Ask a connected agent to record the next task.",
+      decisions: "No decisions yet. Ask a connected agent to record a decision and its rationale.",
+      handoffs: "No handoffs yet. Ask the outgoing agent to send a handoff, or post a progress note in Activity.",
+      activity: "No unread activity on this page.",
+    }[view];
     controls.records.append(node("p", empty, "empty"));
   }
+  byID("handoff-actions").hidden = view !== "handoffs";
+  if (view === "handoffs") byID("handoff-excerpt").value = handoffExcerpt(brief);
   controls.activityActions.hidden = view !== "activity";
   controls.ack.hidden = !(brief.watermark > brief.last_ack_seq);
   controls.ack.textContent = "Acknowledge through event " + brief.watermark;
@@ -85,7 +139,16 @@ function disconnect(message = "") {
   controls.panel.hidden = true;
   controls.records.replaceChildren();
   controls.title.textContent = "";
+  byID("switch-client").open = false;
+  byID("workspace-guide").setAttribute("href", "/guide/agents");
+  byID("client-url").value = "";
+  byID("starter-prompt").value = "";
+  byID("copy-status").textContent = "";
   controls.sequence.textContent = "";
+  byID("send-handoff").reset();
+  byID("handoff-excerpt").value = "";
+  byID("excerpt-status").textContent = "";
+  byID("handoff-status").textContent = "";
   controls.noteText.value = "";
   controls.actionStatus.textContent = "";
   controls.disconnect.hidden = true;
@@ -365,27 +428,41 @@ controls.ack.addEventListener("click", async () => {
     controls.ack.disabled = false;
   }
 });
-controls.note.addEventListener("submit", async (event) => {
+async function postRecord(event, tool, args, status, clearForm, success) {
   event.preventDefault();
   const current = session;
-  const body = controls.noteText.value.trim();
-  if (!current || !body) return;
-  if (current.note?.body !== body) current.note = {body, id: newEventID()};
-  const button = event.submitter || controls.note.querySelector("button");
+  if (!current || Object.values(args).some(value => !value)) return;
+  const fields = JSON.stringify(args);
+  if (current[tool]?.fields !== fields) current[tool] = {fields, id: newEventID()};
+  const button = event.submitter || event.currentTarget.querySelector("button");
   button.disabled = true;
   try {
-    await call(current, "note", {id: current.note.id, body_md: body});
+    await call(current, tool, {id: current[tool].id, ...args});
     if (session === current) {
-      current.note = undefined;
-      if (controls.noteText.value.trim() === body) controls.noteText.value = "";
-      controls.actionStatus.textContent = "Progress note posted.";
+      current[tool] = undefined;
+      clearForm();
+      status.textContent = success;
       scheduleRefresh(current);
     }
   } catch (error) {
-    if (session === current) controls.actionStatus.textContent = error.message;
+    if (session === current) status.textContent = error.message;
   } finally {
     button.disabled = false;
   }
+}
+controls.note.addEventListener("submit", event => {
+  const body = controls.noteText.value.trim();
+  return postRecord(event, "note", {body_md: body}, controls.actionStatus, () => {
+    if (controls.noteText.value.trim() === body) controls.noteText.value = "";
+  }, "Progress note posted.");
+});
+byID("send-handoff").addEventListener("submit", event => {
+  const title = byID("handoff-title");
+  const body = byID("handoff-body");
+  const args = {title: title.value.trim(), context_md: body.value.trim()};
+  return postRecord(event, "handoff", args, byID("handoff-status"), () => {
+    if (title.value.trim() === args.title && body.value.trim() === args.context_md) byID("send-handoff").reset();
+  }, "Shared handoff posted.");
 });
 finishPasskey().catch((error) => {
   controls.status.textContent = error.message || "Could not finish signing in.";

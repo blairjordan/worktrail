@@ -52,3 +52,12 @@ details { margin-top: 1rem; }
 summary { color: var(--accent); cursor: pointer; width: fit-content; }
 textarea { resize: vertical; }
 #action-status:not(:empty) { margin-top: .7rem; color: var(--muted); }
+
+#switch-client { margin-block: 0 1.25rem; }
+#switch-client summary { font-weight: 600; }
+#switch-client p, #switch-client label, #copy-prompt { margin-top: .8rem; }
+#local-warning { padding-left: .75rem; border-left: 3px solid #ac4b14; }
+
+#send-handoff { display: grid; justify-items: start; }
+#handoff-actions label { width: 100%; }
+#handoff-actions details label, #copy-handoff { margin-top: .75rem; }
