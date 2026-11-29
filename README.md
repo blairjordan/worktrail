@@ -4,15 +4,18 @@ Start a task in one agent and pick it up on another machine. Worktrail keeps the
 
 ## Pick up on another device
 
-Use one shared HTTPS workspace for Grok Bot, Codex Desktop and ChatGPT Desktop. Give each client a standing instruction to record decisions and the next step as it works and to read its Worktrail briefing before resuming. In a configured session, **“Pick up where we left off”** can then be enough. If a client lacks persistent instructions, ask it to save progress before switching and ask the next client to read its briefing. Push any code it needs to your repository so it can open the same revision.
+Connect your agents to one shared HTTPS workspace. Worktrail supports clients through remote MCP, its command-line tool, or its authenticated HTTP API. Give each client a standing instruction to record decisions and the next step as it works and to read its Worktrail briefing before resuming. In a configured session, **“Pick up where we left off”** can then be enough. If a client lacks persistent instructions, ask it to save progress before switching and ask the next client to read its briefing. Push any code it needs to your repository so it can open the same revision.
 
 | Client | Set up once |
 | --- | --- |
+| Any client with remote MCP (Streamable HTTP) | Copy the workspace MCP URL from **Connect another client** on the board, authorize the connection and call `brief`. |
+| Claude Code or Cursor | In a bound checkout, run `worktrail connect --harness claude-code` or `worktrail connect --harness cursor`. Open the project, approve the connection and read the first brief. |
 | Codex Desktop, local checkout | Configure the project with `worktrail connect --harness codex` if already bound. Open and trust the project, authorize Worktrail and verify a `brief` call. |
 | ChatGPT Desktop | Open your board in the built-in browser, connect the workspace and choose **Site tools → Available site tools** when available. Ask for your briefing. Review and submit handoff drafts on the board. |
 | Grok Bot | Copy the workspace MCP URL from **Connect another client** on the board. Ask your Bot to add that URL, read the brief and remember to check Worktrail whenever you resume this project. Approve the connection. |
+| Shell-capable agent or custom integration | Use the Worktrail CLI with device login, or call the [HTTP API](#api) with a scoped bearer token. |
 
-[Connection details and fallbacks for each client](docs/agents.md#desktop-and-other-clients)
+[Client setup and verification](docs/agents.md#desktop-and-other-clients)
 
 ## Join a project that already uses Worktrail
 
