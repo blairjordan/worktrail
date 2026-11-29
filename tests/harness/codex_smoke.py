@@ -6,6 +6,7 @@ import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import selectors
@@ -269,6 +270,17 @@ def configure_client(binary, project, home, origin, provider_url, auth_file):
             shutil.copyfileobj(source, target)
 
 
+def client_timings(label, started, returncode, *streams):
+    # Return only numeric HTTP status codes explicitly named by client diagnostics.
+    statuses = set()
+    for stream in streams:
+        if isinstance(stream, bytes):
+            stream = stream.decode(errors="replace")
+        statuses.update(re.findall(r"(?i)\b(?:HTTP(?:/\d(?:\.\d)?)?|status(?: code)?)\s*[:=]?\s*([45]\d{2})\b", stream or ""))
+    codes = ",".join(sorted(statuses)) or "none"
+    print(f"{label}: elapsed_s={time.monotonic()-started:.1f} exit={returncode} observed_http_errors={codes}", flush=True)
+
+
 def validate_trace(stdout, marker, reader_agent):
     calls = []
     answers = []
@@ -327,14 +339,29 @@ def run_client(args, scratch, origin, writer, reader):
         model = args.model or (FIXTURE_MODEL if scripted else None)
         if model:
             command.extend(["--model", model])
+        if args.local_model_url:
+            # Bound the CPU fixture's system prompt. Codex still discovers project
+            # instructions normally and chooses whether to call the available tool.
+            instructions = home / "model-instructions.md"
+            instructions.write_text("You are a project assistant. Give a concise, factual answer to the user.\n")
+            command.extend(["-c", "model_instructions_file=" + json.dumps(str(instructions)),
+                            "-c", 'mcp_servers.worktrail.enabled_tools=["brief"]',
+                            "-c", 'web_search="disabled"',
+                            "-c", "model_providers.worktrail_fixture.request_max_retries=0",
+                            "-c", "model_providers.worktrail_fixture.stream_max_retries=0"])
+            for feature in ("multi_agent", "shell_tool", "unified_exec", "computer_use", "skill_search"):
+                command.extend(["--disable", feature])
         command.append(PROMPT)
+        started = time.monotonic()
         try:
             result = subprocess.run(
                 command, cwd=project, env=env, stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=args.timeout,
             )
         except subprocess.TimeoutExpired as error:
+            client_timings("Codex", started, "timeout", error.stdout, error.stderr)
             raise RuntimeError("released Codex did not finish before the test timeout") from error
+        client_timings("Codex", started, result.returncode, result.stdout, result.stderr)
         if fixture and fixture["error"]:
             raise RuntimeError("scripted Responses fixture: " + fixture["error"])
         if result.returncode:

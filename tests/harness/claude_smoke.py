@@ -9,9 +9,10 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 
-from codex_smoke import REPOSITORY, WORKSPACE, worktrail_call, worktrail_fixture
+from codex_smoke import REPOSITORY, WORKSPACE, client_timings, worktrail_call, worktrail_fixture
 
 VERSION = "2.1.332"
 BRIEF = "mcp__worktrail__brief"
@@ -127,10 +128,15 @@ def test_client(args, scratch, model_url, origin, writer, reader):
         "--model", args.model, "--max-turns", "4", "--permission-mode", "dontAsk",
         "--tools", "", "--allowedTools", BRIEF, "--", PROMPT,
     ]
-    result = subprocess.run(command, cwd=project, env=env, capture_output=True, text=True, timeout=args.timeout)
+    started = time.monotonic()
+    try:
+        result = subprocess.run(command, cwd=project, env=env, capture_output=True, text=True, timeout=args.timeout)
+    except subprocess.TimeoutExpired as error:
+        client_timings("Claude Code", started, "timeout", error.stdout, error.stderr)
+        raise RuntimeError("Claude Code did not finish before the test timeout") from error
+    client_timings("Claude Code", started, result.returncode, result.stdout, result.stderr)
     if result.returncode != 0:
-        stderr = result.stderr.replace(reader, "[credential]").replace(MODEL_KEY, "[fixture key]").strip()
-        raise RuntimeError(f"Claude Code exited with status {result.returncode}\n{stderr[-2000:]}")
+        raise RuntimeError(f"Claude Code exited with status {result.returncode}")
     verify_trace(result.stdout, marker, reader_before["agent"])
     reader_after = worktrail_call(origin, reader, "brief", {})
     if (reader_after["last_ack_seq"] != reader_before["last_ack_seq"]
