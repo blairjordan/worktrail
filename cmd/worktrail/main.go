@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -48,16 +47,12 @@ func run(args []string) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected serve argument %q", flags.Arg(0))
 	}
-	origin, err := url.Parse(strings.TrimSuffix(*issuer, "/"))
-	if err != nil || origin.Hostname() == "" || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
-		return errors.New("public-url must be an absolute origin")
+	origin, err := auth.PublicOrigin(*issuer)
+	if err != nil {
+		return fmt.Errorf("invalid --public-url: %w", err)
 	}
 	if net.ParseIP(origin.Hostname()) != nil {
 		return errors.New("public-url requires a DNS hostname for passkeys; use localhost for development")
-	}
-	loopback := origin.Hostname() == "localhost"
-	if origin.Scheme != "https" && !(origin.Scheme == "http" && loopback) {
-		return errors.New("public-url requires HTTPS or loopback HTTP")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -139,7 +134,7 @@ func newServerHandler(ctx context.Context, db *sql.DB, dialect string, origin *u
 		fmt.Fprintln(w, "ok")
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != origin.Host {
+		if !auth.MatchesHost(origin, r.Host) && !localHealthProbe(r) {
 			http.Error(w, "unexpected host", http.StatusBadRequest)
 			return
 		}
@@ -148,6 +143,17 @@ func newServerHandler(ctx context.Context, db *sql.DB, dialect string, origin *u
 		w.Header().Set("X-Frame-Options", "DENY")
 		mux.ServeHTTP(w, r)
 	}), people, nil
+}
+
+// The container probes its own listener even when clients use a public host.
+func localHealthProbe(r *http.Request) bool {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) ||
+		r.URL.EscapedPath() != "/healthz" || r.URL.RawQuery != "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	ip := net.ParseIP(host)
+	return err == nil && ip != nil && ip.IsLoopback()
 }
 
 func openDatabase(ctx context.Context, dir, postgres string) (*sql.DB, string, error) {

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/blairjordan/worktrail/internal/auth"
 	"github.com/blairjordan/worktrail/internal/state"
 	"github.com/fxamacker/cbor/v2"
 )
@@ -307,8 +308,21 @@ func TestPasskeyOAuthAndSharedWorkspace(t *testing.T) {
 	const sharedNote = "Preserve the source row order."
 	note := decode[state.Event](t, callREST(writer, "personal", "note",
 		map[string]any{"body_md": sharedNote}, http.StatusOK))
-	callREST(reader, "personal", "note", map[string]any{"body_md": "No write permission."}, http.StatusForbidden)
-	callREST(reader, "another", "brief", map[string]any{}, http.StatusForbidden)
+	for _, response := range []*httptest.ResponseRecorder{
+		callREST(reader, "personal", "note", map[string]any{"body_md": "No write permission."}, http.StatusForbidden),
+		callMCP(reader, "note", map[string]any{"body_md": "No write permission."}, http.StatusForbidden),
+	} {
+		got := response.Header().Get("WWW-Authenticate")
+		want := `Bearer error="insufficient_scope", scope="state:write", resource_metadata="` + testOrigin +
+			`/.well-known/oauth-protected-resource/mcp"`
+		if got != want {
+			t.Fatalf("scope step-up challenge = %q, want %q", got, want)
+		}
+	}
+	privateWorkspace := callREST(reader, "another", "brief", map[string]any{}, http.StatusForbidden)
+	if got := privateWorkspace.Header().Get("WWW-Authenticate"); got != "" {
+		t.Fatalf("workspace denial sent an inappropriate scope challenge: %q", got)
+	}
 	brief := decode[struct {
 		Result struct {
 			Structured struct {
@@ -342,4 +356,88 @@ func TestPasskeyOAuthAndSharedWorkspace(t *testing.T) {
 	callMCP(reader, "brief", map[string]any{}, http.StatusUnauthorized)
 	callREST(reader, "personal", "brief", map[string]any{}, http.StatusUnauthorized)
 	callREST(writer, "personal", "brief", map[string]any{}, http.StatusOK)
+}
+
+func TestHTTPSPublicOriginBehindHTTPProxy(t *testing.T) {
+	ctx := t.Context()
+	db, dialect, err := openDatabase(ctx, t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	origin, err := auth.PublicOrigin("HTTPS://Worktrail.Example:443/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, people, err := newServerHandler(ctx, db, dialect, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const public = "https://worktrail.example"
+
+	request := func(method, path, host, peer, browserOrigin, media string, body []byte, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "http://backend:8472"+path, bytes.NewReader(body))
+		r.Host, r.RemoteAddr = host, peer
+		r.Header.Set("Forwarded", "for=192.0.2.1;proto=http;host=incorrect.example")
+		r.Header.Set("X-Forwarded-Host", "worktrail.example")
+		r.Header.Set("X-Forwarded-Proto", "http")
+		r.Header.Set("X-Forwarded-For", "127.0.0.1")
+		if browserOrigin != "" {
+			r.Header.Set("Origin", browserOrigin)
+		}
+		if media != "" {
+			r.Header.Set("Content-Type", media)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s at %s: status = %d, want %d", method, path, host, w.Code, want)
+		}
+		return w
+	}
+
+	metadataURL := "/.well-known/oauth-protected-resource/mcp"
+	meta := request(http.MethodGet, metadataURL, "worktrail.example", "127.0.0.1:1000", "", "", nil, http.StatusOK)
+	if got := decode[map[string]any](t, meta)["resource"]; got != public+"/mcp" {
+		t.Fatalf("reverse proxy discovery resource = %q", got)
+	}
+	request(http.MethodGet, metadataURL, "WORKTRAIL.EXAMPLE:443", "127.0.0.1:1000", "", "", nil, http.StatusOK)
+	request(http.MethodGet, metadataURL, "backend:8472", "127.0.0.1:1000", "", "", nil, http.StatusBadRequest)
+	request(http.MethodGet, metadataURL, "worktrail.example:8443", "127.0.0.1:1000", "", "", nil, http.StatusBadRequest)
+	request(http.MethodGet, "/healthz", "localhost:8472", "[::1]:1000", "", "", nil, http.StatusOK)
+	request(http.MethodHead, "/healthz", "127.0.0.1:8472", "127.0.0.1:1000", "", "", nil, http.StatusOK)
+	request(http.MethodGet, "/healthz", "localhost:8472", "192.0.2.50:1000", "", "", nil, http.StatusBadRequest)
+	request(http.MethodPost, "/healthz", "localhost:8472", "127.0.0.1:1000", "", "", nil, http.StatusBadRequest)
+
+	setup, err := people.PrepareSetup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(setup)
+	if err != nil || u.Scheme+"://"+u.Host != public || u.Fragment == "" {
+		t.Fatal("setup URL did not use the configured HTTPS origin")
+	}
+	enrollment := jsonBytes(t, map[string]string{"token": u.Fragment})
+	request(http.MethodPost, "/identity/setup/begin", "worktrail.example", "127.0.0.1:1000",
+		"http://backend:8472", "application/json", enrollment, http.StatusForbidden)
+	begin := request(http.MethodPost, "/identity/setup/begin", "worktrail.example", "127.0.0.1:1000",
+		public, "application/json", enrollment, http.StatusOK)
+	cookies := begin.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || !strings.HasPrefix(cookies[0].Name, "__Host-worktrail-") {
+		t.Fatal("TLS termination did not receive a secure WebAuthn flow cookie")
+	}
+
+	fields := url.Values{"client_id": {"worktrail-cli"}, "resource": {"https://Worktrail.Example:443/mcp"}}
+	device := request(http.MethodPost, "/device_authorization", "worktrail.example", "127.0.0.1:1000",
+		"", "application/x-www-form-urlencoded", []byte(fields.Encode()), http.StatusOK)
+	if got := decode[map[string]any](t, device)["verification_uri"]; got != public+"/device" {
+		t.Fatalf("headless verification URL = %q", got)
+	}
+	fields.Set("resource", "http://localhost:8472/mcp")
+	stale := request(http.MethodPost, "/device_authorization", "worktrail.example", "127.0.0.1:1000",
+		"", "application/x-www-form-urlencoded", []byte(fields.Encode()), http.StatusBadRequest)
+	if got := decode[map[string]any](t, stale)["error"]; got != "invalid_target" {
+		t.Fatalf("stale profile returned %q", got)
+	}
 }
