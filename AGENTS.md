@@ -1,13 +1,15 @@
 # Set up Worktrail
 
-Worktrail has one authoritative server per installation. Projects and agents connect to it. Separate installations have separate histories. Select the workflow that matches the user's request.
+Connect the user’s coding agent to the workspace where the team keeps its decisions and handoffs. First inspect the consumer checkout for `.worktrail/project.json` and the [files for the active harness](docs/agents.md). If they are present, skip installation and verify the connection in step 4.
 
 - **Host an instance** when the user asks you to run the service. Follow [Host Worktrail](docs/hosting.md). A same-machine trial can run on localhost. For multiple machines, establish one reachable HTTPS hostname and persistent database, register the owner and choose a workspace. Give project owners the origin and workspace slug.
 - **Connect this project** when the user wants their agent to use Worktrail. Follow the steps below in the consumer project. Reuse its checked-in connection. For an unbound project, use the intended server and workspace supplied by the owner. If they are unknown, ask for those two values. A connection request gives you no reason to launch another instance.
 
+For Grokbot or ChatGPT Desktop, use the [client-specific setup](docs/agents.md#desktop-and-other-clients). Detect the client’s available MCP or shell interface before choosing an integration.
+
 ## Connect a project
 
-1. Capture the absolute consumer project root as `PROJECT` before changing directories. Select the active `HARNESS` from `codex`, `claude-code`, or `cursor`. Use `all` if the user wants to support all three. On an already configured checkout, proceed straight to step 4 when its binding, instructions and MCP entry are present.
+1. From the consumer project root, run `PROJECT="$(pwd -P)"` before changing directories. Select the active `HARNESS` from `codex`, `claude-code`, or `cursor`. Use `all` if the user wants to support all three. Set `HARNESS` to that value, for example `HARNESS=codex`.
 2. Use the existing Worktrail CLI or clone this repo into a separate tools directory. To install the CLI from its checkout with Go 1.26 or newer:
 
    ```sh
@@ -16,7 +18,7 @@ Worktrail has one authoritative server per installation. Projects and agents con
    export PATH="$HOME/.local/bin:$PATH"
    ```
 
-3. From any directory, bind the consumer project once. Use the canonical origin (without `/mcp`) and the exact workspace the owner granted. On an already bound project, omit both target flags.
+3. From any directory, bind the consumer project once. Use the canonical origin (without `/mcp`) and the exact workspace the owner granted. Set `ORIGIN` and `WORKSPACE` to those values. For a laptop trial, use `ORIGIN=http://localhost:8472` and `WORKSPACE=personal`. To add another harness to an already bound project, run `worktrail connect --dir "$PROJECT" --harness "$HARNESS"` without target flags.
 
    ```sh
    worktrail connect --dir "$PROJECT" --harness "$HARNESS" --server "$ORIGIN" --workspace "$WORKSPACE"

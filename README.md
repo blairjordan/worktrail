@@ -1,20 +1,49 @@
 # Worktrail
 
-Worktrail gives coding agents on different machines a shared record of decisions, tasks and handoffs. **One server owns the history.** Each agent connects to that server and has its own position in the event log. The server runs in Go with SQLite by default. A network interruption can queue CLI writes locally for replay. Independent servers do not sync.
+Start a task in one agent and pick it up on another machine. Worktrail keeps the last verified step, the next action and the relevant commit in a workspace your clients share. You can follow the same work on a browser board. Agents record selected notes, decisions, tasks and handoffs. Connecting a project does not upload its source tree or chat history.
 
-### 1. Host the service once
+## Pick up on another device
 
-For your laptop alone, `docker compose up -d --build` starts Worktrail at `http://localhost:8472`. For two machines or a team, use an always-on machine with persistent storage and a stable HTTPS hostname. The supplied deployment runs Caddy and Worktrail on one Docker host. Hosting, DNS and certificate choices belong to the operator. The software and test stack require no paid model or hosted database. [Hosting, backup and restore](docs/hosting.md)
+Use one shared HTTPS workspace for Grokbot, Codex Desktop and ChatGPT Desktop. Give each client a standing instruction to record decisions and the next step as it works and to read its Worktrail briefing before resuming. In a configured session, **“Pick up where we left off”** can then be enough. If a client lacks persistent instructions, ask it to save progress before switching and ask the next client to read its briefing. Push any code it needs to your repository so it can open the same revision.
 
-> Set up a shared Worktrail server following https://github.com/blairjordan/worktrail/blob/main/docs/hosting.md. Verify it from a client machine and give me the HTTPS origin and workspace name.
+| Client | Set up once |
+| --- | --- |
+| Codex Desktop, local checkout | Configure the project with `worktrail connect --harness codex` if already bound. Open and trust the project, authorize Worktrail and verify a `brief` call. |
+| ChatGPT Desktop | Use a workspace-approved Worktrail connection if it appears in the app. Verify a real briefing. OpenAI documents remote custom MCP setup on ChatGPT web for eligible workspaces. |
+| Grokbot | Check whether your installed client supports remote HTTP MCP with OAuth or can run shell commands. Use the matching MCP or CLI instructions. |
 
-### 2. Connect each project once
+[Connection details and fallbacks for each client](docs/agents.md#desktop-and-other-clients)
 
-Give this prompt to a coding agent **in the project that will use Worktrail**. Replace the two example values with the ones from the server owner.
+## Join a project that already uses Worktrail
 
-> Connect this project to Worktrail at https://trail.example.org in workspace payments. Follow https://github.com/blairjordan/worktrail/blob/main/AGENTS.md. Configure this project's harness and verify a briefing in a fresh session.
+If the checkout contains `.worktrail/project.json` and configuration for your coding agent, setup is already checked in. Accept the owner's workspace invitation if you need access. Open the project in a fresh Codex, Claude Code or Cursor session, trust the project and approve the Worktrail connection with your own account. Give each agent on each machine a distinct name so each tracks its own unread work.
 
-Commit the generated project binding, MCP config and short project instructions. Another developer can clone the repo, trust it and sign in as their own agent. Each fresh session then has the instruction to read its briefing. Its decisions and handoffs stay on the server. [How agent discovery works](docs/agents.md)
+> Read my Worktrail briefing for this project's configured workspace. Tell me the workspace name and whether there is anything to pick up. Leave the briefing unacknowledged.
+
+A successful `brief` tool call shows your workspace even when it is empty. If the checkout lacks configuration for your agent, follow [Connect a project](AGENTS.md#connect-a-project).
+
+## Set up your first project
+
+1. **Choose where the history lives.** For a laptop trial, run these commands from a clone of this repository. Open the private owner setup link in the logs and register a passkey. Your server is `http://localhost:8472` and your first workspace is `personal`.
+
+   ```sh
+   docker compose up -d --build
+   docker compose logs worktrail
+   ```
+
+   For several machines, host one server with persistent storage and a stable HTTPS address. Each installation has its own history. You can give the operator's agent this prompt:
+
+   > Set up a shared Worktrail server following https://github.com/blairjordan/worktrail/blob/main/docs/hosting.md. Verify it from a client machine and give me the HTTPS origin and workspace slug.
+
+2. **Connect the project where you do your work.** Open that project in your coding agent and give it this prompt. For a shared server, substitute the origin and workspace slug supplied by the owner.
+
+   > Connect this project to Worktrail at http://localhost:8472 in workspace personal. Follow https://github.com/blairjordan/worktrail/blob/main/AGENTS.md. Configure the coding agent I'm using and tell me which files to commit.
+
+   To support Codex, Claude Code and Cursor together, ask for all three in the same prompt. Commit the project binding, MCP configuration and project instructions. Each person authorizes their own agents.
+
+3. **See the handoff yourself.** Connect to your workspace at `/board`, open **Handoffs** and save one concrete next action. In a fresh agent session, approve the connection and use the briefing prompt above. Look for that exact action in the reply.
+
+[Agent setup and troubleshooting](docs/agents.md) · [Hosting, backups and restore](docs/hosting.md)
 
 ## API
 
