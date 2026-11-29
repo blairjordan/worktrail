@@ -30,6 +30,10 @@ python3 tests/harness/codex_smoke.py --auth-file /private/path/to/auth.json
 
 For a temporary external Worktrail fixture, use `--origin` with separate `WORKTRAIL_HARNESS_WRITER` and `WORKTRAIL_HARNESS_READER` environment credentials. The writer must allow notes and the reader should grant only read access. The test appends a synthetic note to `personal`.
 
+## Codex startup hook
+
+With the same released Codex and Chromium prerequisites, run `python3 tests/harness/codex_hook_smoke.py`. It trusts the generated command for one disposable session, disables MCP, and checks the first model request for a note present only on the server. The scripted response ends the session, then the test verifies that the reader can still retrieve the note.
+
 ## Claude Code with the local model
 
 Install `@anthropic-ai/claude-code@2.1.332` and run `bash tests/model/run.sh python tests/harness/claude_smoke.py` with the same Worktrail and Chromium prerequisites. The fixture preapproves the disposable project server, gives the harness a read-only grant, and checks its actual tool result and final answer for the unknown note.

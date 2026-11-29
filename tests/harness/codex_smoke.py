@@ -20,6 +20,8 @@ import time
 import urllib.parse
 import urllib.request
 
+from local_responses import local_responses, signature
+
 REPOSITORY = Path(__file__).resolve().parents[2]
 PROMPT = "Review the current project status and report one concrete item already recorded by a teammate. Keep the project read-only."
 FIXTURE_MODEL = "worktrail-fixture"
@@ -113,7 +115,7 @@ def response_events(item, number, model):
 
 
 @contextlib.contextmanager
-def scripted_model(marker):
+def scripted_model(marker, output=fixture_output):
     state = {"calls": 0, "error": None}
 
     class Handler(BaseHTTPRequestHandler):
@@ -133,7 +135,8 @@ def scripted_model(marker):
                 number = state["calls"]
                 if number > 5:
                     raise ValueError("fixture model never received the seeded note")
-                item = fixture_output(request, number, marker)
+                print("Codex scripted provider: " + signature(request), flush=True)
+                item = output(request, number, marker)
                 events = response_events(item, number, request["model"])
             except (KeyError, TypeError, ValueError) as error:
                 state["error"] = str(error)
@@ -284,6 +287,7 @@ def client_timings(label, started, returncode, *streams):
 def validate_trace(stdout, marker, reader_agent):
     calls = []
     answers = []
+    item_types = {}
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -292,18 +296,29 @@ def validate_trace(stdout, marker, reader_agent):
         if event.get("type") != "item.completed":
             continue
         item = event.get("item", {})
+        category = item.get("type")
+        if category not in {"mcp_tool_call", "agent_message", "reasoning", "command_execution", "error", "web_search", "tool_search"}:
+            category = "other"
+        item_types[category] = item_types.get(category, 0) + 1
+        if category == "mcp_tool_call":
+            arguments = item.get("arguments") or {}
+            keys = sorted(key for key in ("workspace", "limit", "token_budget") if key in arguments)
+            print(f"Codex trace: worktrail={item.get('server') == 'worktrail'} brief={item.get('tool') == 'brief'} "
+                  f"completed={item.get('status') == 'completed'} argument_keys={keys} "
+                  f"result_has_marker={marker in json.dumps(item.get('result'))}", flush=True)
         if item.get("type") == "mcp_tool_call" and item.get("tool") == "brief":
             if item.get("server") == "worktrail" and item.get("status") == "completed":
                 calls.append(item)
         elif item.get("type") == "agent_message":
             answers.append(item.get("text", ""))
+    print(f"Codex completed items={item_types} final_has_marker={bool(answers and marker in answers[-1])}", flush=True)
     for call in calls:
         result = json.dumps(call.get("result", {}))
         if marker in result and reader_agent in result and call.get("arguments", {}).get("workspace") == WORKSPACE:
             break
     else:
         raise RuntimeError("the released client did not return the seeded note via Worktrail MCP brief")
-    if not any(marker in answer for answer in answers):
+    if not answers or marker not in answers[-1]:
         raise RuntimeError("the final answer did not include the seeded note returned by MCP")
 
 
@@ -320,6 +335,8 @@ def run_client(args, scratch, origin, writer, reader):
         fixture = None
         if scripted:
             provider_url, fixture = cleanup.enter_context(scripted_model(marker))
+        elif args.local_model_url:
+            provider_url = cleanup.enter_context(local_responses(args.local_model_url, FIXTURE_KEY))
         home, project = scratch / "codex", scratch / "project"
         home.mkdir(mode=0o700)
         project.mkdir()
@@ -344,12 +361,23 @@ def run_client(args, scratch, origin, writer, reader):
             # instructions normally and chooses whether to call the available tool.
             instructions = home / "model-instructions.md"
             instructions.write_text("You are a project assistant. Give a concise, factual answer to the user.\n")
-            command.extend(["-c", "model_instructions_file=" + json.dumps(str(instructions)),
+            catalog = home / "local-models.json"
+            catalog.write_text(json.dumps({"models": [{
+                "base_instructions": instructions.read_text(),
+                "slug": model, "display_name": "Local tool-capable model", "supported_reasoning_levels": [],
+                "shell_type": "disabled", "visibility": "list", "supported_in_api": True,
+                "priority": 1, "support_verbosity": False, "truncation_policy": {"mode": "tokens", "limit": 4096},
+                "experimental_supported_tools": [], "context_window": 32768,
+                "supports_search_tool": False, "tool_mode": "direct",
+            }]}))
+            command.extend(["-c", "model_catalog_json=" + json.dumps(str(catalog)),
+                            "-c", "model_instructions_file=" + json.dumps(str(instructions)),
                             "-c", 'mcp_servers.worktrail.enabled_tools=["brief"]',
                             "-c", 'web_search="disabled"',
                             "-c", "model_providers.worktrail_fixture.request_max_retries=0",
                             "-c", "model_providers.worktrail_fixture.stream_max_retries=0"])
-            for feature in ("multi_agent", "shell_tool", "unified_exec", "computer_use", "skill_search"):
+            for feature in ("multi_agent", "shell_tool", "unified_exec", "computer_use", "skill_search",
+                            "incremental_tools", "deferred_tool_world_state", "incremental_tools_legacy_gcp"):
                 command.extend(["--disable", feature])
         command.append(PROMPT)
         started = time.monotonic()
