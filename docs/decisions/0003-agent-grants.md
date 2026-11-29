@@ -12,6 +12,8 @@ After passkey sign-in, the human approves an agent name, a subset of the request
 
 Store digests of client credentials and serialize refresh on the token family. A successful refresh consumes the old credential and creates a replacement. Presenting a consumed refresh token with its original client and resource revokes the family, including access tokens already issued. The account owner can revoke all families for their agent. Workspace administrators can remove another agent's grant in the workspace where they hold administrative scope.
 
+For automation, a signed-in account can create a bearer token for an agent it owns in one workspace it can access. The token uses the same live membership and agent revocation checks. The account selects ordinary scopes, and Worktrail displays the token only on creation. The credential and its family expire after seven days.
+
 ## Consequences
 
 A new consent with the same account and agent name retains the actor's cursor and event attribution. Replaying an old refresh token forces new approval, so the CLI serializes refresh across processes. Permission changes take effect on the next request. Clients whose issued refresh response is lost must sign in again.
