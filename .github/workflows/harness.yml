@@ -42,8 +42,11 @@ jobs:
       - name: Verify released client protocol
         if: matrix.client == 'codex'
         run: python tests/harness/codex_smoke.py
-      - name: Verify autonomous Codex session against an unseen teammate note
+      - name: Verify trusted startup hook delivers a briefing before inference
         if: matrix.client == 'codex'
+        run: python tests/harness/codex_hook_smoke.py
+      - name: Verify autonomous Codex session against an unseen teammate note
+        if: (success() || failure()) && matrix.client == 'codex'
         run: bash tests/model/run.sh python tests/harness/codex_smoke.py --local-model --timeout 900
       - name: Verify autonomous Claude Code session against an unseen teammate note
         if: matrix.client == 'claude'
