@@ -4,7 +4,7 @@ Start a task in one agent and pick it up on another machine. Worktrail keeps the
 
 ## Pick up on another device
 
-Connect your agents to one shared HTTPS workspace. Worktrail supports clients through remote MCP, its command-line tool, or its authenticated HTTP API. Give each client a standing instruction to record decisions and the next step as it works and to read its Worktrail briefing before resuming. In a configured session, **“Pick up where we left off”** can then be enough. If a client lacks persistent instructions, ask it to save progress before switching and ask the next client to read its briefing. Push any code it needs to your repository so it can open the same revision.
+Connect your agents to one shared HTTPS workspace. Worktrail supports clients through remote MCP, its command-line tool, or its authenticated HTTP API. Give each writable MCP client a standing instruction to call `report_progress` when it verifies a milestone, discovers a blocker or changes its next step. Skip routine command updates. Before switching devices, leave a `handoff` with the verified state and next action. Have the next client read its Worktrail briefing before resuming. In a configured session, **“Pick up where we left off”** can then be enough. If a client lacks persistent instructions, ask it to save progress before switching and ask the next client to read its briefing. Push any code it needs to your repository so it can open the same revision.
 
 | Client | Set up once |
 | --- | --- |
