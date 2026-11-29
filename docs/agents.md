@@ -10,14 +10,34 @@ The repository holds the destination and instructions. The server holds the reco
 
 Use the same server and workspace on every device. For example, an owner might give you origin `https://trail.example.org` and workspace `payments`. A client asking for an MCP URL takes `https://trail.example.org/mcp?workspace=payments`. The Worktrail CLI takes the origin and workspace separately.
 
-- **Codex Desktop, local checkout.** Use the Codex project files listed below. Open the trusted checkout locally, inspect the Worktrail MCP entry in settings and call `brief`. A cloud task runs in a separate environment and needs its own reachable connection and authorization. [Codex settings](https://developers.openai.com/codex/app/settings/)
-- **ChatGPT Desktop.** If Worktrail is available in the workspace’s apps or plugins, select it in a fresh conversation and ask it to read your briefing. If the desktop app does not expose it, use ChatGPT web in an eligible Business, Enterprise or Edu workspace. An authorized user can select **Plugins → Add custom MCP server**, enter the shared HTTPS MCP URL, select OAuth, then review the discovered tools. The owner or admin controls publication and tool permissions. Verify both a read and a permitted write before relying on two-way handoffs. [OpenAI custom MCP setup and availability](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
-- **Grokbot.** Check the capabilities of your installed client. For a remote HTTP MCP client with OAuth, add the workspace MCP URL, authorize it and call `brief`. For a shell-capable client, install the Worktrail CLI on its execution host, then set `ORIGIN` and `WORKSPACE` to the values supplied by the owner and run the commands below. Complete the private approval in your browser. If neither route is available, use the shared browser board to read progress and post notes.
+### Codex Desktop, local checkout
+
+Use the Codex project files listed below. Open the trusted checkout locally, inspect the Worktrail MCP entry in settings and call `brief`. A cloud task runs in a separate environment and needs its own reachable connection and authorization. [Codex settings](https://developers.openai.com/codex/app/settings/)
+
+### Grok Bot
+
+On the connected Worktrail board, open **Connect another client** and copy your workspace MCP URL. Give your Bot this prompt, substituting that URL:
+
+> Add Worktrail as a remote MCP server at https://trail.example.org/mcp?workspace=payments. Read my briefing. Remember this rule for this project: when I resume, check Worktrail first. At milestones and before you stop, save the verified progress and next action as a handoff for any device.
+
+Complete the connection’s browser approval, then ask “Where did we leave off?” Check that the Bot reports your workspace and its saved next action. You can also add the URL under **Connect apps → Add a custom connector → Remote HTTPS**. The connector is account-wide and each Bot remembers its own rules. The Bots share a cloud computer, so use the shared server’s HTTPS hostname. [Grok Bot connections](https://docs.x.ai/grok-bot/computer-and-apps) · [Bot rules and memory](https://docs.x.ai/grok-bot/how-grok-bot-works)
+
+### ChatGPT Desktop
+
+Open your server’s `/board` in ChatGPT Desktop’s built-in browser and connect to the workspace. Choose **Site tools → Available site tools** in the address bar when available. Ask “Read my Worktrail briefing. Where did we leave off?” To leave work for another device, ask ChatGPT to prepare a handoff. Review the draft and submit it on the board. The site tools use the open, connected board tab. [ChatGPT Desktop site tools](https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app)
+
+For remote MCP access, use an existing workspace-approved Worktrail connection where available. Eligible Business, Enterprise and Edu workspaces can configure it on ChatGPT web. An authorized user selects **Plugins → Add custom MCP server**, enters the shared HTTPS MCP URL, selects OAuth and reviews the discovered tools. Verify a briefing in the client you use. [OpenAI custom MCP setup and availability](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+
+### Other clients with a shell
+
+Install the Worktrail CLI on the client’s execution host. Set `ORIGIN` and `WORKSPACE` to the values supplied by the owner, choose a distinct profile and complete browser approval.
 
 ```sh
-worktrail login --device --profile grokbot --agent "grokbot-$(hostname -s)" --server "$ORIGIN" --workspace "$WORKSPACE"
-worktrail brief --profile grokbot --server "$ORIGIN" --workspace "$WORKSPACE"
+worktrail login --device --profile assistant --agent "assistant-$(hostname -s)" --server "$ORIGIN" --workspace "$WORKSPACE"
+worktrail brief --profile assistant --server "$ORIGIN" --workspace "$WORKSPACE"
 ```
+
+### Leave a handoff for your next device
 
 For clients that support persistent instructions, save this once: “Read the Worktrail briefing when resuming project work. At a milestone, blocker or stopping point, leave one short handoff with verified progress, the next action and the relevant commit or file. On resume, look for the latest applicable handoff.” For work addressed to a specific agent, send a `handoff` to its agent ID and have the recipient read its `inbox`. Leave the handoff unaddressed when you might switch to any of your devices. Closing a client can interrupt work before it records a final update.
 
