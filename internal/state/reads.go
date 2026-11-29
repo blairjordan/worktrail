@@ -160,7 +160,7 @@ func (o operation) brief() (Brief, error) {
 		if err != nil {
 			return result, err
 		}
-		if startup && section.lane == waitingHandoff && len(section.records) > limit {
+		if startup && section.lane == waitingHandoff {
 			section.records, err = o.prioritizeHandoffs(section.records, limit+1)
 			if err != nil {
 				return result, err
@@ -216,32 +216,44 @@ func (o operation) currentRecords(lane string, limit int) ([]Record, error) {
 	return o.selectRecords(selectRecordDocuments+` AND lane = ?`+recordOrder, o.workspace, lane, limit)
 }
 
-// A busy workspace may have more waiting handoffs than a startup page.
-// Prefer this reader's newest pending work, then broadcasts, then other visible records.
+// Sort the already-fetched page locally unless it might omit an older
+// applicable handoff. For an overflowing page, bound each recipient lookup
+// by the same limit: no row beyond either prefix could enter the merged page.
 func (o operation) prioritizeHandoffs(recent []Record, limit int) ([]Record, error) {
-	result := make([]Record, 0, limit)
-	seen := make(map[string]bool, limit)
-	add := func(records []Record) {
-		for _, record := range records {
-			if !seen[record.ID] && len(result) < limit {
-				result = append(result, record)
-				seen[record.ID] = true
+	if len(recent) == limit {
+		known := make(map[string]bool, len(recent))
+		for _, record := range recent {
+			known[record.ID] = true
+		}
+		for _, recipient := range []string{o.agent, "any"} {
+			records, err := o.selectRecords(selectRecordDocuments+` AND lane = 'waiting_handoff' AND recipient = ? AND available_until > ?`+recordOrder,
+				o.workspace, recipient, o.now.UnixMilli(), limit)
+			if err != nil {
+				return nil, err
+			}
+			for _, record := range records {
+				if !known[record.ID] {
+					recent = append(recent, record)
+					known[record.ID] = true
+				}
+			}
+			if o.agent == "any" {
+				break
 			}
 		}
 	}
-	for _, recipient := range []string{o.agent, "any"} {
-		records, err := o.selectRecords(selectRecordDocuments+` AND lane = 'waiting_handoff' AND recipient = ? AND available_until > ?`+recordOrder,
-			o.workspace, recipient, o.now.UnixMilli(), limit)
-		if err != nil {
-			return nil, err
+	slices.SortStableFunc(recent, func(a, b Record) int {
+		aApplies := a.ToAgent == o.agent || a.ToAgent == "any"
+		bApplies := b.ToAgent == o.agent || b.ToAgent == "any"
+		if aApplies != bApplies {
+			if aApplies {
+				return -1
+			}
+			return 1
 		}
-		add(records)
-		if len(result) == limit {
-			return result, nil
-		}
-	}
-	add(recent)
-	return result, nil
+		return cmp.Compare(b.SourceSeq, a.SourceSeq)
+	})
+	return recent[:min(len(recent), limit)], nil
 }
 
 func (o operation) inbox() ([]Record, error) {

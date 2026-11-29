@@ -53,7 +53,7 @@ func exerciseIndexedRecordSelection(t *testing.T, s *Store, workspace string) {
 		t.Fatalf("inbox did not preserve ordering, expiry, routing, and allow-list: %v", got)
 	}
 	brief := call(t, s, workspace, "reader", "brief", nil).(Brief)
-	if got := recordIDs(brief.Handoffs); !reflect.DeepEqual(got, []string{"for-someone-else", "own-broadcast", "denied-broadcast", "targeted", "broadcast"}) {
+	if got := recordIDs(brief.Handoffs); !reflect.DeepEqual(got, []string{"own-broadcast", "denied-broadcast", "targeted", "broadcast", "for-someone-else"}) {
 		t.Fatalf("brief did not show waiting handoffs across the workspace: %v", got)
 	}
 	call(t, s, workspace, "reader", "handoff_allow", map[string]any{"senders": []string{}})

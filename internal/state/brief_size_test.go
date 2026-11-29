@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -97,4 +98,46 @@ func TestBoundedSearchAndEventDetail(t *testing.T) {
 	checkStatus(t, s, "other", "reader", "event_detail", map[string]any{"event_id": original.ID}, 404)
 	checkStatus(t, s, "team", "reader", "event_detail", map[string]any{"event_id": original.ID, "seq": 1}, 400)
 	checkStatus(t, s, "team", "reader", "ack", map[string]any{"seq": 1}, 409)
+}
+
+func TestStartupHandoffPriorityUnderBytePressure(t *testing.T) {
+	for _, count := range []int{4, 12} {
+		for _, newest := range []string{"returning-agent", "any"} {
+			t.Run(fmt.Sprintf("%d-waiting/newest-%s", count, newest), func(t *testing.T) {
+				s, _ := newSQLite(t)
+				const reader = "returning-agent"
+				// Leave a full first page of unread activity. Escaping doubles
+				// down on byte pressure without requiring a big database.
+				for range 8 {
+					call(t, s, "team", "teammate", "note", map[string]any{"body_md": strings.Repeat("<", 512)})
+				}
+				create := func(sender, recipient string) Event {
+					return call(t, s, "team", sender, "handoff", map[string]any{
+						"to_agent": recipient, "title": strings.Repeat("<", 96), "context_md": strings.Repeat("&", 96),
+					}).(Event)
+				}
+				if newest == reader {
+					create(reader, "any")
+				} else {
+					create("teammate", reader)
+				}
+				sender := "teammate"
+				if newest == "any" {
+					sender = reader
+				}
+				wanted := create(sender, newest)
+				for range count - 2 {
+					create("teammate", "other-agent")
+				}
+				for range 2 {
+					brief := call(t, s, "team", reader, "brief", nil).(Brief)
+					if len(brief.Handoffs) == 0 || brief.Handoffs[0].ID != wanted.SubjectID ||
+						!brief.SnapshotTruncated || jsonSize(brief) > startupBriefBytes {
+						t.Fatalf("latest applicable handoff %s missing from bounded snapshot %v", wanted.SubjectID, recordIDs(brief.Handoffs))
+					}
+					call(t, s, "team", reader, "ack", map[string]any{"seq": brief.Watermark})
+				}
+			})
+		}
+	}
 }
