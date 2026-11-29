@@ -18,7 +18,7 @@ const (
 
 var protocols = []string{modernProtocol, protocolVersion, "2025-06-18", "2025-03-26"}
 var serverInfo = map[string]string{"name": "worktrail", "version": "0.1.0"}
-var capabilities = map[string]any{"tools": map[string]any{}}
+var capabilities = map[string]any{"tools": map[string]any{}, "resources": map[string]any{}}
 
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -28,8 +28,12 @@ type rpcRequest struct {
 }
 
 func (s *server) mcp(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		s.mcpEvents(w, r)
+		return
+	}
 	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
+		w.Header().Set("Allow", "GET, POST")
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
@@ -88,9 +92,13 @@ func (s *server) mcp(w http.ResponseWriter, r *http.Request) {
 		if params.ProtocolVersion == modernProtocol || !slices.Contains(protocols, params.ProtocolVersion) {
 			params.ProtocolVersion = protocolVersion
 		}
+		legacyCapabilities := map[string]any{"tools": capabilities["tools"], "resources": map[string]any{}}
+		if workspace != "" {
+			legacyCapabilities["resources"] = map[string]any{"listChanged": true}
+		}
 		rpcResult(w, request.ID, map[string]any{
 			"protocolVersion": params.ProtocolVersion,
-			"capabilities":    capabilities,
+			"capabilities":    legacyCapabilities,
 			"serverInfo":      serverInfo,
 			"instructions":    toolInstructions,
 		})
@@ -100,6 +108,12 @@ func (s *server) mcp(w http.ResponseWriter, r *http.Request) {
 		rpcResult(w, request.ID, complete(map[string]any{"tools": toolDefinitions()}, modern))
 	case "tools/call":
 		s.mcpCall(w, r, request, workspace, modern)
+	case "resources/list":
+		s.listResources(w, r, request, workspace, modern)
+	case "resources/templates/list":
+		rpcResult(w, request.ID, complete(map[string]any{"resourceTemplates": resourceTemplates}, modern))
+	case "resources/read":
+		s.readResource(w, r, request, workspace, modern)
 	default:
 		status := http.StatusOK
 		if modern {

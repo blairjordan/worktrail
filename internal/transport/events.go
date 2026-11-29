@@ -47,9 +47,20 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 		cursor = value
 	}
 
+	s.streamEvents(w, r, workspace, agent, scope, cursor, workspaceMessage)
+}
+
+func workspaceMessage(event state.Event) ([]byte, error) {
+	data, err := json.Marshal(event)
+	if err != nil {
+		return nil, err
+	}
+	return fmt.Appendf(nil, "id: %d\nevent: workspace\ndata: %s\n\n", event.Seq, data), nil
+}
+
+func (s *server) streamEvents(w http.ResponseWriter, r *http.Request, workspace, agent, scope string, cursor int64, message func(state.Event) ([]byte, error)) {
 	if r.Method == http.MethodHead {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("X-Accel-Buffering", "no")
+		streamHeaders(w)
 		return
 	}
 
@@ -67,8 +78,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	}
 
 	controller := http.NewResponseController(w)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("X-Accel-Buffering", "no")
+	streamHeaders(w)
 	_ = controller.SetWriteDeadline(time.Now().Add(streamWrite))
 	if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil || !flushStream(controller) {
 		return
@@ -84,21 +94,28 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.auth.Authenticate(r, workspace, scope); err != nil {
 			return
 		}
-		if len(page.Events) > 0 {
-			_ = controller.SetWriteDeadline(time.Now().Add(streamWrite))
-			for _, event := range page.Events {
-				if event.Seq <= cursor {
-					return
-				}
-				data, err := json.Marshal(event)
-				if err != nil {
-					return
-				}
-				if _, err := fmt.Fprintf(w, "id: %d\nevent: workspace\ndata: %s\n\n", event.Seq, data); err != nil {
-					return
-				}
-				cursor = event.Seq
+		written := false
+		for _, event := range page.Events {
+			if event.Seq <= cursor {
+				return
 			}
+			cursor = event.Seq
+			data, err := message(event)
+			if err != nil {
+				return
+			}
+			if len(data) == 0 {
+				continue
+			}
+			if !written {
+				_ = controller.SetWriteDeadline(time.Now().Add(streamWrite))
+				written = true
+			}
+			if _, err := w.Write(data); err != nil {
+				return
+			}
+		}
+		if written {
 			if !flushStream(controller) {
 				return
 			}
@@ -132,6 +149,11 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+func streamHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
 }
 
 // Keep a deadline only while writing. An expired HTTP/2 write deadline

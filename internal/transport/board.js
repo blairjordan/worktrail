@@ -144,7 +144,7 @@ function eventID(frame) {
 
 async function stream(current) {
   const params = new URLSearchParams({workspace: current.workspace});
-  const response = await fetch("/v1/events?" + params, {
+  const response = await fetch("/v1/stream?" + params, {
     headers: {
       Accept: "text/event-stream",
       Authorization: "Bearer " + current.token,

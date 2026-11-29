@@ -247,7 +247,7 @@ func TestSSEReplaysBySequenceAndStopsForRevokedToken(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/events?workspace=team&after=0", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/stream?workspace=team&after=0", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
