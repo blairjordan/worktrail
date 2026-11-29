@@ -6,7 +6,7 @@ The same human can connect multiple harnesses and headless machines. A harness n
 
 ## Decision
 
-Use the Worktrail issuer and its MCP resource URL for client discovery and token exchange. Require S256 PKCE and an exact registered callback for authorization codes. The device flow presents a short confirmation code to the human and a separate high-entropy polling credential to the client.
+Use the Worktrail issuer and its MCP resource URL for client discovery and token exchange. Require S256 PKCE and an exact registered callback for authorization codes. A registered native client may vary the port of its HTTP loopback IP callback. The authorization code remains bound to the exact callback used to authorize it. The device flow presents a short confirmation code to the human and a separate high-entropy polling credential to the client.
 
 After passkey sign-in, the human approves an agent name, a subset of the requested scopes, and specific workspaces where they hold membership. The account and approved name identify a stable agent. Each consent creates a separate token family bound to the client and resource. Access checks consult both the family and the account's current membership role. A viewer may read, a member may operate on state and handoffs, and an owner may approve administrative scope.
 
