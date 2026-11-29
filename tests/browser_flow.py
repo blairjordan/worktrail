@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import selectors
 import subprocess
@@ -99,7 +100,8 @@ def exercise_board(page, writer):
     page.get_by_role("button", name="Handoffs", exact=True).click()
     title = "Resume the migration on the next machine"
     context = "Completed the schema review. Verify the migration against a restored fixture."
-    page.wait_for_function("siteToolFixture.size === 2")
+    expect(page.locator("#site-tools")).to_be_visible()
+    assert page.evaluate("siteToolFixture.size") == 2
     page.evaluate("window.savedBriefTool = siteToolFixture.get('worktrail_brief')")
     before = personal_call(writer, "brief", {})
     args = {"title": title, "context": context}
@@ -157,7 +159,7 @@ def exercise_board(page, writer):
     toggle = page.get_by_text("Copy context to a client without Worktrail", exact=True)
     toggle.click()  # Close the original preview, then request a fresh one.
     toggle.click()
-    page.wait_for_function("document.getElementById('handoff-excerpt').value.includes('Routed work 1')")
+    expect(page.get_by_label("Workspace handoff excerpt")).to_have_value(re.compile("Routed work 1"))
     page.get_by_role("button", name="Disconnect", exact=True).click()
     assert page.evaluate("siteToolFixture.size") == 0
     assert "error" in page.evaluate("savedBriefTool.execute({})")
