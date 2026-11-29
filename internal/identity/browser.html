@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<style>
+:root {
+	color-scheme: light;
+	font: 1rem/1.55 system-ui, sans-serif;
+	background: #f7f7f1;
+	color: #202920;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: clamp(1rem, 6vw, 5rem) 1.25rem; }
+main { max-width: 32rem; margin: auto; }
+nav { display: flex; gap: 1rem; margin-bottom: 2.5rem; }
+h1 { font-size: clamp(1.7rem, 5vw, 2.65rem); line-height: 1.13; }
+h2 { font-size: 1.2rem; }
+a { color: #235044; }
+button, input { font: inherit; }
+button { cursor: pointer; border-radius: .4rem; padding: .6rem .95rem; background: #235044; color: #fff; border: 1px solid #235044; }
+button:disabled { opacity: .65; cursor: default; }
+input { width: 100%; padding: .55rem; border: 1px solid #757e75; border-radius: .4rem; background: #fff; color: inherit; }
+label { display: block; margin: 1rem 0; }
+section { border-top: 1px solid #b6bfb2; margin-top: 2rem; padding-top: 1rem; }
+[hidden] { display: none; }
+[role="alert"] { color: #962d2d; }
+</style>
+{{if .Mode}}<script src="/identity/passkey.js" defer></script>{{end}}
+</head>
+<body>
+<main>
+{{if .CSRF}}<nav aria-label="Account navigation"><a href="/">Workspace</a><a href="/agents">Agents</a></nav>{{end}}
+<h1>{{.Title}}</h1>
+{{if .Description}}<p>{{.Description}}</p>{{end}}
+{{if .Mode}}
+<form id="passkey" method="post" data-mode="{{.Mode}}" data-return-to="{{.ReturnTo}}">
+{{if ne .Mode "login"}}<label id="code-label">One-time code<input id="code" autocomplete="off" spellcheck="false" maxlength="43" required></label>{{end}}
+<button type="submit">{{.Action}}</button>
+<p id="error" role="alert"></p>
+</form>
+<noscript><p>Enable JavaScript in your browser to use a passkey.</p></noscript>
+{{else}}
+<form method="post" action="/logout">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit">Sign out</button>
+</form>
+{{if .CanInvite}}
+<section aria-labelledby="invite-title">
+<h2 id="invite-title">Invite a workspace member</h2>
+<p>Create team workspaces on the <a href="/agents">Agents page</a>.</p>
+{{if .Failure}}<p role="alert">{{.Failure}}</p>{{end}}
+{{if .InviteLink}}<label>Invitation link<input readonly value="{{.InviteLink}}"></label><p>Share the link privately. It expires after 24 hours and can be used once.</p>{{end}}
+<form method="post" action="/account/invite">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Display name<input name="name" maxlength="128" required></label>
+<label>Workspace ID<input name="workspace" maxlength="128" required></label>
+<button type="submit">Create invitation</button>
+</form>
+</section>
+{{end}}
+{{end}}
+</main>
+</body>
+</html>
