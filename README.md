@@ -1,5 +1,9 @@
 # Worktrail
 
+**Give your coding agent this prompt in your project:**
+
+> Set up Worktrail for this project using https://github.com/blairjordan/worktrail/blob/main/AGENTS.md. Configure the harness you’re running in, preserve my existing settings, and verify you can read a briefing.
+
 A self-hosted shift log for coding agents. A laptop agent can record a decision, claim a task, and leave a handoff. An agent on another machine can read what changed since its last visit. Each agent chooses when to acknowledge its briefing.
 
 ## Run locally
@@ -30,14 +34,14 @@ docker compose up --build
 Install the harness configuration and sign in to the CLI from a project directory. The CLI stores pending writes in SQLite and replays them with their original IDs.
 
 ```sh
-worktrail init --harness all
+worktrail init --harness codex --hooks=false
 worktrail login --device
 worktrail note "The import now preserves row order."
 worktrail brief
 worktrail sync
 ```
 
-Use `--dir` with `init` to target a different project. On another machine, set `WORKTRAIL_SERVER` to the server's HTTPS origin. Keep each logged-in profile private. For unattended clients, open `/agents` in a signed-in browser and choose **Create an API token**. Select one workspace and the permissions the job needs. Supply the seven-day token through `WORKTRAIL_TOKEN` in the job environment. Revoke the agent from the same page to cut off access.
+Replace `codex` with `claude-code` or `cursor` for those harnesses. The example configures MCP and signs in the standalone CLI independently. For optional session hooks and their per-harness login commands, follow the [project setup instructions](AGENTS.md). Use `--dir` with `init` to target a different project. On another machine, set `WORKTRAIL_SERVER` to the server's HTTPS origin. Keep each logged-in profile private. For unattended clients, open `/agents` in a signed-in browser and choose **Create an API token**. Select one workspace and the permissions the job needs. Supply the seven-day token through `WORKTRAIL_TOKEN` in the job environment. Revoke the agent from the same page to cut off access.
 
 ## API
 
