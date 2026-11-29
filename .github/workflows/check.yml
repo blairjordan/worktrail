@@ -13,5 +13,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run the local full-stack suite
         run: make test-local
-      - name: Build the shipping image
-        run: docker compose build
+      - name: Start the shipping image and verify database health
+        run: docker compose -p worktrail-shipping up --build --wait --wait-timeout 90
+      - name: Remove the CI smoke-test container and volume
+        if: always()
+        run: docker compose -p worktrail-shipping down --volumes
