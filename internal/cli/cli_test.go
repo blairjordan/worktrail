@@ -591,6 +591,38 @@ func TestPriorHookRulesUpgradeToHandoffPolicy(t *testing.T) {
 	}
 }
 
+func TestHandoffRulesUpgradeToProgressPolicy(t *testing.T) {
+	dir := t.TempDir()
+	p := profile{Server: "https://example.org", Workspace: "engineering"}
+	writeProjectFixture(t, dir, "AGENTS.md", "# Owner rules\n"+handoffInstructions(p.Workspace)+"\nOwner footer.\n")
+	for range 2 {
+		if err := setupProject(dir, "codex", p, false, "", io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+		if err != nil || string(body) != "# Owner rules\n"+instructions(p.Workspace)+"\nOwner footer.\n" ||
+			strings.Count(string(body), "`report_progress`") != 1 {
+			t.Fatalf("progress policy migration failed: %v\n%s", err, body)
+		}
+	}
+}
+
+func TestProgressRulesUpgradeToApprovalPolicy(t *testing.T) {
+	dir := t.TempDir()
+	p := profile{Server: "https://example.org", Workspace: "engineering"}
+	writeProjectFixture(t, dir, "AGENTS.md", "# Owner rules\n"+progressInstructions(p.Workspace)+"\nOwner footer.\n")
+	for range 2 {
+		if err := setupProject(dir, "codex", p, false, "", io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+		if err != nil || string(body) != "# Owner rules\n"+instructions(p.Workspace)+"\nOwner footer.\n" ||
+			strings.Count(string(body), "get direct user approval in the receiving client") != 1 {
+			t.Fatalf("approval policy migration failed: %v\n%s", err, body)
+		}
+	}
+}
+
 func TestCLIReadOneEventDetailPage(t *testing.T) {
 	server := testhttp.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {

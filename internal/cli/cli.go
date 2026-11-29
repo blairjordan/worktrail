@@ -35,18 +35,21 @@ type command struct {
 	event      bool
 }
 
+var noteCommand = command{options: []option{{"body", "body_md", ""}}, positional: "body_md", required: []string{"body_md"}, event: true}
+
 var commands = map[string]command{
-	"brief":        {options: []option{{"limit", "limit", "int"}, {"token-budget", "token_budget", "int"}}},
-	"ack":          {options: []option{{"seq", "seq", "int"}}, positional: "seq", required: []string{"seq"}},
-	"note":         {options: []option{{"body", "body_md", ""}}, positional: "body_md", required: []string{"body_md"}, event: true},
-	"decide":       {options: []option{{"decision-id", "decision_id", ""}, {"title", "title", ""}, {"rationale", "rationale", ""}, {"supersedes", "supersedes", ""}, {"status", "status", ""}}, required: []string{"title", "rationale"}, event: true},
-	"inbox":        {},
-	"search":       {options: []option{{"query", "query", ""}, {"limit", "limit", "int"}, {"after", "after", "int"}}, positional: "query", required: []string{"query"}},
-	"event_detail": {options: []option{{"event-id", "event_id", ""}, {"seq", "seq", "int"}, {"offset", "offset", "int"}}, positional: "event_id"},
-	"events":       {options: []option{{"after", "after", "int"}, {"limit", "limit", "int"}}},
-	"message":      {options: []option{{"body", "body_md", ""}}, positional: "body_md", required: []string{"body_md"}, event: true},
-	"redact":       {options: []option{{"event-id", "event_id", ""}}, positional: "event_id", required: []string{"event_id"}, event: true},
-	"intent":       {options: []option{{"intent-id", "intent_id", ""}, {"status", "status", ""}, {"body", "body_md", ""}, {"data", "data", "json"}}, required: []string{"status"}, event: true},
+	"brief":           {options: []option{{"limit", "limit", "int"}, {"token-budget", "token_budget", "int"}}},
+	"ack":             {options: []option{{"seq", "seq", "int"}}, positional: "seq", required: []string{"seq"}},
+	"report_progress": noteCommand,
+	"note":            noteCommand,
+	"decide":          {options: []option{{"decision-id", "decision_id", ""}, {"title", "title", ""}, {"rationale", "rationale", ""}, {"supersedes", "supersedes", ""}, {"status", "status", ""}}, required: []string{"title", "rationale"}, event: true},
+	"inbox":           {},
+	"search":          {options: []option{{"query", "query", ""}, {"limit", "limit", "int"}, {"after", "after", "int"}}, positional: "query", required: []string{"query"}},
+	"event_detail":    {options: []option{{"event-id", "event_id", ""}, {"seq", "seq", "int"}, {"offset", "offset", "int"}}, positional: "event_id"},
+	"events":          {options: []option{{"after", "after", "int"}, {"limit", "limit", "int"}}},
+	"message":         {options: []option{{"body", "body_md", ""}}, positional: "body_md", required: []string{"body_md"}, event: true},
+	"redact":          {options: []option{{"event-id", "event_id", ""}}, positional: "event_id", required: []string{"event_id"}, event: true},
+	"intent":          {options: []option{{"intent-id", "intent_id", ""}, {"status", "status", ""}, {"body", "body_md", ""}, {"data", "data", "json"}}, required: []string{"status"}, event: true},
 	"task_claim": {
 		options: []option{{"task-id", "task_id", ""}, {"version", "version", "int"}, {"lease-seconds", "lease_seconds", "int"}}, positional: "task_id", required: []string{"task_id", "version"}, event: true,
 	},
@@ -74,6 +77,7 @@ const usage = `Usage: worktrail <command> [flags]
   init --harness NAME    Set up claude-code, cursor, codex, or all
   brief                  Read the current brief and its acknowledgment watermark
   ack SEQ                Acknowledge progress through a sequence
+  report_progress TEXT   Share a checkpoint while work is underway
   note TEXT              Share a note
   decide                 Record a decision
   task_claim             Claim a task at an expected version
