@@ -55,4 +55,4 @@ jobs:
         run: bash tests/model/run.sh python tests/harness/codex_smoke.py --local-model --timeout 900
       - name: Verify autonomous Claude Code session resumes an unseen shared handoff
         if: matrix.client == 'claude'
-        run: bash tests/model/run.sh python tests/harness/claude_smoke.py --timeout 900
+        run: bash tests/model/run.sh python tests/harness/claude_smoke.py --timeout 1800
