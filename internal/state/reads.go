@@ -144,31 +144,11 @@ func (o operation) brief() (Brief, error) {
 		}
 	}
 	result.HasMore = result.Watermark < result.LatestSeq
-	if startup {
-		// The snapshot may look ahead of the contiguous acknowledgement boundary.
-		latest, err := scanEvent(o.row(`SELECT `+eventColumns+` FROM qw_state_event WHERE workspace = ?
-			AND kind = 'note' AND redacted_at IS NULL ORDER BY seq DESC LIMIT 1`, o.workspace))
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return result, err
-		}
-		if err == nil && latest.Seq > ack && latest.Seq <= result.Watermark {
-			// An in-page checkpoint needs only a reference for compact renderers.
-			result.LatestProgressSeq = latest.Seq
-			remaining -= len(`,"latest_progress_seq":`) + jsonSize(latest.Seq)
-		} else if err == nil {
-			latest = summarizeEvent(latest)
-			allowance := min(remaining-len(`,"latest_progress":`), 640)
-			if jsonSize(latest) > allowance {
-				latest = excerpt(latest, allowance)
-			}
-			if size := jsonSize(latest) + len(`,"latest_progress":`); size <= remaining {
-				result.LatestProgress = &latest
-				remaining -= size
-			} else {
-				result.SnapshotTruncated = true
-			}
-		}
+	progressBytes, err := o.includeLatestProgress(&result, remaining)
+	if err != nil {
+		return result, err
 	}
+	remaining -= progressBytes
 	sections := []struct {
 		lane        string
 		destination *[]Record
@@ -230,6 +210,36 @@ func (o operation) brief() (Brief, error) {
 		ON CONFLICT (workspace, agent) DO UPDATE SET last_seen = excluded.last_seen, last_brief = excluded.last_brief`,
 		o.workspace, o.agent, max(seen, result.Watermark), ack, o.now.UnixMilli())
 	return result, err
+}
+
+// A checkpoint belongs to the snapshot, even when the caller requests a small
+// event page. Referencing a later event here never advances the read watermark.
+func (o operation) includeLatestProgress(brief *Brief, remaining int) (int, error) {
+	latest, err := scanEvent(o.row(`SELECT `+eventColumns+` FROM qw_state_event
+		WHERE workspace = ? AND kind = 'note' AND redacted_at IS NULL ORDER BY seq DESC LIMIT 1`, o.workspace))
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if latest.Seq > brief.LastAckSeq && latest.Seq <= brief.Watermark {
+		brief.LatestProgressSeq = latest.Seq
+		return len(`,"latest_progress_seq":`) + jsonSize(latest.Seq), nil
+	}
+	const fieldBytes = len(`,"latest_progress":`)
+	latest = summarizeEvent(latest)
+	allowance := min(remaining-fieldBytes, 640)
+	if jsonSize(latest) > allowance {
+		latest = excerpt(latest, allowance)
+	}
+	size := fieldBytes + jsonSize(latest)
+	if size > remaining {
+		brief.SnapshotTruncated = true
+		return 0, nil
+	}
+	brief.LatestProgress = &latest
+	return size, nil
 }
 
 const selectRecordDocuments = `SELECT document FROM qw_state_record WHERE workspace = ?`

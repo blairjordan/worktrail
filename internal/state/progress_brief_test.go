@@ -25,6 +25,13 @@ func TestProgressSnapshotOutsideUnreadPage(t *testing.T) {
 	if b.Watermark != int64(len(b.Events)) || b.Watermark >= p.Seq || jsonSize(b) > startupBriefBytes {
 		t.Fatalf("invalid bounded unread page: %#v", b)
 	}
+	for _, args := range []map[string]any{{"limit": 1}, {"limit": 1, "token_budget": 1000}} {
+		page := call(t, s, "team", "paged-reader", "brief", args).(Brief)
+		if page.LatestProgress == nil || page.LatestProgress.ID != fresh.ID || page.Watermark != 1 {
+			t.Fatalf("explicit page lost its checkpoint or advanced past an unread event: %+v", page)
+		}
+		checkStatus(t, s, "team", "paged-reader", "ack", map[string]any{"seq": fresh.Seq}, 409)
+	}
 	checkStatus(t, s, "team", "reader", "ack", map[string]any{"seq": p.Seq}, 409)
 	call(t, s, "team", "administrator", "redact", map[string]any{"event_id": fresh.ID})
 	if p = read().LatestProgress; p == nil || p.ID != old.ID || p.BodyMD != old.BodyMD {
