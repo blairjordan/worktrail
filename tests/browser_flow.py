@@ -61,7 +61,20 @@ def acquire(page, client, agent, scope="state:read state:write"):
 
 
 def exercise_board(page, writer):
+    # Simulate a host's document.modelContext registry. The board, network,
+    # OAuth grants, tool callbacks and human review below are real.
+    page.add_init_script("""(() => {
+      window.siteToolFixture = new Map();
+      Object.defineProperty(document, "modelContext", {value: {
+        async registerTool(tool, {signal}) {
+          if (signal.aborted || siteToolFixture.has(tool.name)) throw new Error("invalid registration");
+          siteToolFixture.set(tool.name, tool);
+          signal.addEventListener("abort", () => siteToolFixture.delete(tool.name), {once: true});
+        }
+      }});
+    })()""")
     page.goto(ORIGIN + "/board")
+    assert page.evaluate("siteToolFixture.size") == 0
     page.get_by_label("Workspace", exact=True).fill("personal")
     page.get_by_role("button", name="Connect with passkey").click()
     page.get_by_label("Agent name").fill("Browser board")
@@ -86,8 +99,16 @@ def exercise_board(page, writer):
     page.get_by_role("button", name="Handoffs", exact=True).click()
     title = "Resume the migration on the next machine"
     context = "Completed the schema review. Verify the migration against a restored fixture."
-    page.get_by_label("Handoff title").fill(title)
-    page.get_by_label("Handoff context").fill(context)
+    page.wait_for_function("siteToolFixture.size === 2")
+    page.evaluate("window.savedBriefTool = siteToolFixture.get('worktrail_brief')")
+    before = personal_call(writer, "brief", {})
+    args = {"title": title, "context": context}
+    prepare = "args => siteToolFixture.get('worktrail_prepare_handoff').execute(args)"
+    assert "Draft ready" in page.evaluate(prepare, args)
+    expect(page.get_by_label("Handoff title")).to_have_value(title)
+    expect(page.get_by_label("Handoff context")).to_have_value(context)
+    assert "error" in page.evaluate(prepare, {"title": "Replace", "context": "Replace"})
+    assert personal_call(writer, "brief", {})["latest_seq"] == before["latest_seq"]
     page.get_by_role("button", name="Post shared handoff").click()
     expect(page.get_by_text("Shared handoff posted.", exact=True)).to_be_visible()
     expect(page.get_by_role("region", name="Handoffs", exact=True).get_by_text(title, exact=True)).to_be_visible()
@@ -95,6 +116,7 @@ def exercise_board(page, writer):
     assert any(item["title"] == title and item["to_agent"] == "any" for item in other["handoffs"])
     page.get_by_text("Copy context to a client without Worktrail", exact=True).click()
     preview = page.get_by_label("Workspace handoff excerpt").input_value()
+    assert page.evaluate("savedBriefTool.execute({})") == preview
     assert title in preview and context in preview and "personal" in preview
     assert len(preview) <= 4800 and writer not in preview
     page.get_by_role("button", name="Copy handoff excerpt").click()
@@ -117,9 +139,12 @@ def exercise_board(page, writer):
     expect(activity.get_by_text("No unread activity on this page.", exact=True)).to_be_visible()
 
     # The board acknowledgement belongs only to the board's grant.
-    brief = post("/v1/tools/brief", {"workspace": "personal", "arguments": {}}, token=writer)
+    brief = personal_call(writer, "brief", {"limit": 30, "token_budget": 6000})
     assert any(event["body_md"] == body for event in brief["events"])
     assert any(event["id"] == live["id"] for event in brief["events"])
+    page.get_by_role("button", name="Disconnect", exact=True).click()
+    assert page.evaluate("siteToolFixture.size") == 0
+    assert "error" in page.evaluate("savedBriefTool.execute({})")
 
 
 def personal_call(token, tool, arguments):
