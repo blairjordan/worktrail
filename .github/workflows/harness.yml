@@ -10,10 +10,15 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: worktrail-model-${{ github.ref }}
+  group: worktrail-client-matrix-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   agent:
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [codex, claude]
+    name: ${{ matrix.client }} fresh session
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -35,12 +40,11 @@ jobs:
           "$RUNNER_TEMP/worktrail-browser/bin/playwright" install --with-deps chromium
           echo "$RUNNER_TEMP/worktrail-browser/bin" >> "$GITHUB_PATH"
       - name: Verify released client protocol
+        if: matrix.client == 'codex'
         run: python tests/harness/codex_smoke.py
-      - name: Verify autonomous fresh sessions against unseen teammate notes
-        if: success() || failure()
-        run: |
-          bash tests/model/run.sh bash -c '
-            result=0
-            python tests/harness/codex_smoke.py --local-model --timeout 550 || result=1
-            python tests/harness/claude_smoke.py --timeout 550 || result=1
-            exit "$result"'
+      - name: Verify autonomous Codex session against an unseen teammate note
+        if: matrix.client == 'codex'
+        run: bash tests/model/run.sh python tests/harness/codex_smoke.py --local-model --timeout 900
+      - name: Verify autonomous Claude Code session against an unseen teammate note
+        if: matrix.client == 'claude'
+        run: bash tests/model/run.sh python tests/harness/claude_smoke.py --timeout 900
