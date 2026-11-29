@@ -1,4 +1,4 @@
-.PHONY: build run check component test-local
+.PHONY: build run check component test-local test-hosted
 
 build:
 	go build -mod=mod -trimpath -o bin/worktrail ./cmd/worktrail
@@ -15,3 +15,6 @@ component:
 
 test-local:
 	sh tests/local.sh
+
+test-hosted:
+	sh tests/hosted.sh

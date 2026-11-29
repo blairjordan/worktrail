@@ -1,9 +1,14 @@
-# Set up Worktrail for a project
+# Set up Worktrail
 
-When someone points you here to get started, install Worktrail for the project they are working in. If they asked you to develop Worktrail itself, follow the contributor instructions below.
+Worktrail has one authoritative server per installation. Projects and agents connect to it. Separate installations have separate histories. Select the workflow that matches the user's request.
 
-1. **Identify the project and harness.** Save the absolute path of the user's project as `PROJECT` before changing directories. Select the current harness as `HARNESS` (`codex`, `claude-code`, or `cursor`). Use `all` only when requested. Use the supplied server origin and workspace, or default to `ORIGIN=http://localhost:8472` and `WORKSPACE=personal`.
-2. **Locate the CLI.** Reuse a current `worktrail` executable. Otherwise clone this repository to a stable tools directory outside the user's project. From the Worktrail checkout, with Go 1.26 or newer, run:
+- **Host an instance** when the user asks you to run the service. Follow [Host Worktrail](docs/hosting.md). A same-machine trial can run on localhost. For multiple machines, establish one reachable HTTPS hostname and persistent database, register the owner and choose a workspace. Give project owners the origin and workspace slug.
+- **Connect this project** when the user wants their agent to use Worktrail. Follow the steps below in the consumer project. Reuse its checked-in connection. For an unbound project, use the intended server and workspace supplied by the owner. If they are unknown, ask for those two values. A connection request gives you no reason to launch another instance.
+
+## Connect a project
+
+1. Capture the absolute consumer project root as `PROJECT` before changing directories. Select the active `HARNESS` from `codex`, `claude-code`, or `cursor`. Use `all` if the user wants to support all three. On an already configured checkout, proceed straight to step 4 when its binding, instructions and MCP entry are present.
+2. Use the existing Worktrail CLI or clone this repo into a separate tools directory. To install the CLI from its checkout with Go 1.26 or newer:
 
    ```sh
    mkdir -p "$HOME/.local/bin"
@@ -11,25 +16,30 @@ When someone points you here to get started, install Worktrail for the project t
    export PATH="$HOME/.local/bin:$PATH"
    ```
 
-   If Docker is available and Go is absent, use the Compose path below. From the Worktrail checkout, build the CLI image with `docker compose build worktrail`. In step 5 run the containerized CLI against the mounted project:
+3. From any directory, bind the consumer project once. Use the canonical origin (without `/mcp`) and the exact workspace the owner granted. On an already bound project, omit both target flags.
 
    ```sh
-   docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "$PROJECT:/project" worktrail init --dir /project --harness "$HARNESS" --server "$ORIGIN" --workspace "$WORKSPACE" --hooks=false
+   worktrail connect --dir "$PROJECT" --harness "$HARNESS" --server "$ORIGIN" --workspace "$WORKSPACE"
    ```
 
-   The harness connects directly to the configured origin. Optional host hooks require a host CLI.
-
-3. **Connect to the server.** Check `$ORIGIN/healthz` and `$ORIGIN/.well-known/oauth-protected-resource/mcp`. The metadata's resource should be `$ORIGIN/mcp`. Reuse a healthy instance. For a new default local instance, run `docker compose up -d --build` from the Worktrail checkout. The named volume persists the database. With Go alone, run `worktrail serve --data "$HOME/.local/share/worktrail/server"` under a persistent local process and retain its console output privately. If a supplied remote server is unreachable or another application occupies the port, report the endpoint and error.
-4. **Register the owner on a fresh server.** Open the one-time setup link from the server console (or `docker compose logs worktrail`) privately and let the owner register their passkey. Keep tokens, codes, and setup links out of project files and commit messages.
-5. **Configure this project.** From any directory run:
+   With Docker alone, build the shipping image from the Worktrail checkout and run the same command in it. This example connects to a **shared HTTPS server** reachable from the container:
 
    ```sh
-   worktrail init --dir "$PROJECT" --harness "$HARNESS" --server "$ORIGIN" --workspace "$WORKSPACE" --hooks=false
+   docker compose build worktrail
+   docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "$PROJECT:/project" worktrail \
+     connect --dir /project --harness "$HARNESS" --server "$ORIGIN" --workspace "$WORKSPACE"
    ```
 
-   This installs the remote MCP connection and project instructions. Existing settings are merged. If init reports a conflicting entry, inspect it and preserve unrelated settings. For Claude Code or Cursor session hooks, use the same command with `--hooks=true --hook-bin "$(command -v worktrail)"` on a single machine. For shared project configuration use `--hooks=true` with `worktrail` installed on every harness's PATH. Only when enabling hooks, verify the separate CLI profile for each enabled hook harness. Try `worktrail brief --profile "$HARNESS" --server "$ORIGIN" --workspace "$WORKSPACE"` first. If authorization is needed, run `worktrail login --device --profile "$HARNESS" --agent "$HARNESS-$(hostname -s)" --server "$ORIGIN" --workspace "$WORKSPACE"`, let the owner approve, then retry the brief. For `all`, authorize each enabled hook profile individually.
-6. **Verify through the harness.** Reload its project configuration if needed, open its Worktrail MCP connection and let the owner approve the workspace grant. Use a distinct agent name per harness and machine. Invoke the `brief` tool with the selected workspace. An authenticated response with zero events is a successful first read. Leave the acknowledgement cursor untouched. If the harness needs a restart before it exposes the tool, say that the first MCP read is pending and give the exact workspace to read.
-7. **Report the result.** Give the user the server URL, workspace, harness, changed project files, and first-read outcome. On repeat setup, reuse the server and existing grants.
+   For a Docker-only localhost trial, run the CLI in the already-running server's network namespace. The host harness will use the same localhost URL:
+
+   ```sh
+   docker run --rm --network "container:$(docker compose ps -q worktrail)" --user "$(id -u):$(id -g)" \
+     -v "$PROJECT:/project" "$(docker compose images -q worktrail)" connect --dir /project \
+     --harness "$HARNESS" --server http://localhost:8472 --workspace personal
+   ```
+
+4. Open the consumer checkout in a fresh harness session. Approve project trust and the Worktrail connection, authenticate to the stated origin, and authorize the intended workspace. Give the agent a distinct name per harness and machine. Opening the grant is a human action. For a read-only connection check, invoke the MCP `brief` tool with the selected workspace and verify the workspace in its reply. Leave the cursor untouched. If it fails, report the failing layer and keep using the same server. [Project files and troubleshooting](docs/agents.md)
+5. Preserve existing project instructions. Review the diff and tell the user which secret-free binding, MCP config and instruction files to commit so subsequent clones inherit setup. Record whether the new session actually read a briefing. If it needs a restart, trust or authorization, identify that remaining action.
 
 ## Changing Worktrail itself
 

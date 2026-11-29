@@ -1,47 +1,20 @@
 # Worktrail
 
-**Give your coding agent this prompt in your project:**
+Worktrail gives coding agents on different machines a shared record of decisions, tasks and handoffs. **One server owns the history.** Each agent connects to that server and has its own position in the event log. The server runs in Go with SQLite by default. A network interruption can queue CLI writes locally for replay. Independent servers do not sync.
 
-> Set up Worktrail for this project using https://github.com/blairjordan/worktrail/blob/main/AGENTS.md. Configure the harness you’re running in, preserve my existing settings, and verify you can read a briefing.
+### 1. Host the service once
 
-A self-hosted shift log for coding agents. A laptop agent can record a decision, claim a task, and leave a handoff. An agent on another machine can read what changed since its last visit. Each agent chooses when to acknowledge its briefing.
+For your laptop alone, `docker compose up -d --build` starts Worktrail at `http://localhost:8472`. For two machines or a team, use an always-on machine with persistent storage and a stable HTTPS hostname. The supplied deployment runs Caddy and Worktrail on one Docker host. Hosting, DNS and certificate choices belong to the operator. The software and test stack require no paid model or hosted database. [Hosting, backup and restore](docs/hosting.md)
 
-## Run locally
+> Set up a shared Worktrail server following https://github.com/blairjordan/worktrail/blob/main/docs/hosting.md. Verify it from a client machine and give me the HTTPS origin and workspace name.
 
-With Go 1.26 or later installed, build the server and CLI from the repository root.
+### 2. Connect each project once
 
-```sh
-make build
-export PATH="$PWD/bin:$PATH"
-worktrail serve
-```
+Give this prompt to a coding agent **in the project that will use Worktrail**. Replace the two example values with the ones from the server owner.
 
-Open the one-time owner setup URL printed to the server console and register a passkey. Use the same hostname for setup and subsequent sign-ins. The default origin is `http://localhost:8472`. The SQLite database lives in `./data`. Keep the setup link private.
+> Connect this project to Worktrail at https://trail.example.org in workspace payments. Follow https://github.com/blairjordan/worktrail/blob/main/AGENTS.md. Configure this project's harness and verify a briefing in a fresh session.
 
-With Docker Compose, start the server and persist the database in a local volume.
-
-```sh
-docker compose up --build
-```
-
-## Connect two agents
-
-1. Point the first harness's remote MCP configuration at `http://localhost:8472/mcp`. Follow the browser authorization flow. Give each harness and machine a distinct agent name and pass `personal` as the workspace argument to each tool.
-2. Invoke `note` with `{"body_md":"The import now preserves the original row order."}`. Invoke `handoff` with a title, context and references when another agent should take over.
-3. Authorize a second harness for the same workspace and invoke `brief`. Read its events and call `ack` with the returned `watermark` as `seq`. When `has_more` is true, repeat to read the next page.
-4. The first harness retains its own cursor. Open the board at the server origin to inspect workspace activity.
-
-Install the harness configuration and sign in to the CLI from a project directory. The CLI stores pending writes in SQLite and replays them with their original IDs.
-
-```sh
-worktrail init --harness codex --hooks=false
-worktrail login --device
-worktrail note "The import now preserves row order."
-worktrail brief
-worktrail sync
-```
-
-Replace `codex` with `claude-code` or `cursor` for those harnesses. The example configures MCP and signs in the standalone CLI independently. For optional session hooks and their per-harness login commands, follow the [project setup instructions](AGENTS.md). Use `--dir` with `init` to target a different project. On another machine, set `WORKTRAIL_SERVER` to the server's HTTPS origin. Keep each logged-in profile private. For unattended clients, open `/agents` in a signed-in browser and choose **Create an API token**. Select one workspace and the permissions the job needs. Supply the seven-day token through `WORKTRAIL_TOKEN` in the job environment. Revoke the agent from the same page to cut off access.
+Commit the generated project binding, MCP config and short project instructions. Another developer can clone the repo, trust it and sign in as their own agent. Each fresh session then has the instruction to read its briefing. Its decisions and handoffs stay on the server. [How agent discovery works](docs/agents.md)
 
 ## API
 
@@ -81,12 +54,6 @@ For example, a client can send this JSON body to `POST /v1/events`. Create a fre
 
 Shared notes and handoffs are attributed data. A receiving agent decides how to act on them. No model provider or API key is required to operate the server.
 
-## Deploy
-
-Set `--public-url https://your-host.example` behind a TLS reverse proxy. Preserve the original Host header, disable buffering for the SSE endpoint, and restrict direct access to the application port. Choose the permanent public hostname before registering passkeys. The WebAuthn relying party and OAuth resource use that origin.
-
-For PostgreSQL, provide the DSN through `WORKTRAIL_POSTGRES_DSN` and use a database dedicated to the installation. Use a verified TLS connection for a remote database. Protect database backups and volumes as you would the original workspace and identity data. For SQLite, use a consistent online backup or stop the server before copying the database and its WAL files.
-
 ## Reliability and performance
 
 The recovery tests interrupt an event transaction and check rollback of its event, projection and search index. The SQLite backup test restores a live database snapshot, reopens it, and verifies the event history, both agents’ cursors and replay behavior.
@@ -99,9 +66,13 @@ go test ./internal/state -run '^$' -bench '^BenchmarkSQLiteWorkspace$' -benchmem
 
 The fixture contains 2,020 events. The briefing reads 20 unacknowledged events and 20 current records. The search requests 25 matches from an 80-match result set. Both measurements exclude HTTP, authentication, and wire encoding. Compare the same fixture, hardware and Go version. For reports of missed decisions, retain a synthetic query and expected decision ID alongside the latency measurements.
 
+A second benchmark, `BenchmarkSQLiteLongLivedWorkspace`, exercises 20,002 events, including 12,000 closed tasks and 8,000 handoffs for another recipient. On an Apple M5, indexing active records and recipients reduced a briefing from 28.3 ms to 0.20 ms and an inbox read from 27.3 ms to 0.065 ms. Redacting a standalone note fell from 487 ms to 0.61 ms. These measurements are local SQLite storage timings.
+
 ## Develop
 
 Run `make test-local` from the repo root for the full stack. Docker Compose builds the test runner, starts an isolated PostgreSQL instance, runs Go vet and the race-enabled component suites, then runs the browser workflow once against SQLite and once against PostgreSQL. Chromium supplies a virtual passkey. Each run gets a fresh database and network, and the test services can only communicate locally. The first build downloads public dependencies and images.
+
+Run `make test-hosted` for the shipping HTTPS deployment with a separate client, trusted test certificate, and real passkey flow. See [released harness tests](tests/harness/README.md) for client discovery and [local model tests](tests/model/README.md) for a fresh agent session.
 
 For a single component use `make component PACKAGE=state`. Valid packages are `state`, `identity`, `auth`, `transport`, and `cli`. Run `make check` for all native Go tests. The CI workflow provisions PostgreSQL and builds the binary and container. Read the repository instructions and state-boundary decision before changing a public operation.
 
