@@ -69,6 +69,7 @@ var commands = map[string]command{
 const usage = `Usage: worktrail <command> [flags]
 
   login --device          Sign in to the CLI
+  connect --harness NAME Bind a project and configure its MCP client
   init --harness NAME    Set up claude-code, cursor, codex, or all
   brief                  Read the current brief and its acknowledgment watermark
   ack SEQ                Acknowledge progress through a sequence
@@ -110,6 +111,35 @@ func configured(env func(string) string, key, fallback string) string {
 	return fallback
 }
 
+func projectHookOptions(f *flag.FlagSet, p profile, hookBinary string) (profile, string, error) {
+	// Only embed an explicit path. Otherwise hooks resolve it on each machine.
+	var dataDir string
+	f.Visit(func(value *flag.Flag) {
+		if value.Name == "data-dir" {
+			dataDir = p.DataDir
+		}
+	})
+	var err error
+	if dataDir != "" {
+		dataDir, err = filepath.Abs(dataDir)
+		if err != nil {
+			return p, "", err
+		}
+	}
+	p.DataDir = dataDir
+	if hookBinary != "" {
+		hookBinary, err = filepath.Abs(hookBinary)
+		if err != nil {
+			return p, "", err
+		}
+		info, err := os.Stat(hookBinary)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			return p, "", errors.New("--hook-bin must point to an executable file")
+		}
+	}
+	return p, hookBinary, nil
+}
+
 func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer, env func(string) string, httpClient *http.Client) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		_, err := io.WriteString(out, usage)
@@ -117,6 +147,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	}
 
 	name := strings.ReplaceAll(args[0], "-", "_")
+	if name == "connect" {
+		return connectProject(ctx, args[1:], out, stderr, httpClient)
+	}
 	spec, tool := commands[name]
 	args = args[1:]
 	var harness, event, agentAction string
@@ -162,7 +195,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	case "init":
 		f.StringVar(&harness, "harness", "all", "claude-code, cursor, codex, or all")
 		f.StringVar(&dir, "dir", ".", "Project root")
-		f.BoolVar(&hooks, "hooks", true, "Install lifecycle hooks for Claude Code and Cursor")
+		f.BoolVar(&hooks, "hooks", false, "Install lifecycle hooks for Claude Code and Cursor")
 		f.StringVar(&hookBinary, "hook-bin", "", "Path to worktrail when the harness PATH lacks it")
 	case "hook":
 		f.StringVar(&summary, "summary", "", "Explicit summary to share at session end")
@@ -203,30 +236,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		return fmt.Errorf("%s does not take positional arguments", name)
 	}
 	if name == "init" {
-		// Only embed an explicit path. Otherwise hooks resolve their local
-		// credentials directory independently on each machine.
-		dataDir := ""
-		f.Visit(func(value *flag.Flag) {
-			if value.Name == "data-dir" {
-				dataDir = p.DataDir
-			}
-		})
-		if dataDir != "" {
-			dataDir, err = filepath.Abs(dataDir)
-			if err != nil {
-				return err
-			}
-		}
-		p.DataDir = dataDir
-		if hookBinary != "" {
-			hookBinary, err = filepath.Abs(hookBinary)
-			if err != nil {
-				return err
-			}
-			info, err := os.Stat(hookBinary)
-			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-				return errors.New("--hook-bin must point to an executable file")
-			}
+		p, hookBinary, err = projectHookOptions(f, p, hookBinary)
+		if err != nil {
+			return err
 		}
 		return setupProject(dir, harness, p, hooks, hookBinary, out)
 	}

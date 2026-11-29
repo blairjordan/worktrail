@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -374,5 +375,162 @@ func TestInitUpgradesManagedHookCommandAndPreservesOptions(t *testing.T) {
 	again, err := configureHooks(after, "claude-code", p, absolute)
 	if err != nil || !bytes.Equal(after, again) {
 		t.Fatalf("second run changed managed hooks: %v", err)
+	}
+}
+
+func TestInitSelectsActiveProjectInstructions(t *testing.T) {
+	for _, tt := range []struct {
+		harness string
+		toml    string
+		active  string
+		shadow  string
+		empty   bool
+	}{
+		{harness: "codex", active: "AGENTS.override.md", shadow: "AGENTS.md"},
+		{harness: "codex", active: "AGENTS.override.md", shadow: "AGENTS.md", empty: true},
+		{harness: "codex", toml: "project_doc_fallback_filenames = ['TEAM.md']\n", active: "TEAM.md"},
+		{harness: "claude-code", active: ".claude/CLAUDE.md"},
+	} {
+		t.Run(tt.active, func(t *testing.T) {
+			root := t.TempDir()
+			original := "# Prior guidance\n"
+			if tt.empty {
+				original = ""
+			}
+			writeProjectFixture(t, root, tt.active, original)
+			if tt.shadow != "" {
+				writeProjectFixture(t, root, tt.shadow, "# Other guidance\n")
+			}
+			if tt.toml != "" {
+				writeProjectFixture(t, root, ".codex/config.toml", tt.toml)
+			}
+			p := profile{Server: "https://example.org", Workspace: "engineering"}
+			if err := setupProject(root, tt.harness, p, false, "", io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			current, err := os.ReadFile(filepath.Join(root, tt.active))
+			if err != nil || !bytes.HasPrefix(current, []byte(original)) ||
+				bytes.Count(current, []byte(instructionStart)) != 1 ||
+				!bytes.Contains(current, []byte("Use workspace `engineering`")) ||
+				!bytes.Contains(current, []byte(briefUnavailable)) {
+				t.Fatalf("active instructions not preserved and updated: %v\n%s", err, current)
+			}
+			if tt.shadow != "" {
+				shadowed, err := os.ReadFile(filepath.Join(root, tt.shadow))
+				if err != nil || string(shadowed) != "# Other guidance\n" {
+					t.Fatalf("inactive instructions changed: %v\n%s", err, shadowed)
+				}
+			}
+			for _, name := range []string{".claude/settings.json", ".cursor/hooks.json"} {
+				if _, err := os.Stat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unexpected hook config at %s: %v", name, err)
+				}
+			}
+		})
+	}
+}
+
+func TestInitMergesSharedClaudeAndCodexInstructionsOnce(t *testing.T) {
+	root := t.TempDir()
+	writeProjectFixture(t, root, "AGENTS.md", "# Shared guidance\n")
+	link := filepath.Join(root, "CLAUDE.md")
+	if err := os.Symlink("AGENTS.md", link); err != nil {
+		t.Fatal(err)
+	}
+	p := profile{Server: "https://example.org", Workspace: "engineering"}
+	var output bytes.Buffer
+	if err := setupProject(root, "all", p, false, "", &output); err != nil {
+		t.Fatal(err)
+	}
+	target, err := os.Readlink(link)
+	if err != nil || target != "AGENTS.md" {
+		t.Fatalf("Claude link changed: %s %v", target, err)
+	}
+	path := filepath.Join(root, "AGENTS.md")
+	data, err := os.ReadFile(path)
+	if err != nil || bytes.Count(data, []byte(instructionStart)) != 1 || strings.Count(output.String(), path) != 1 {
+		t.Fatalf("expected one write to shared guidance: %v\n%s\n%s", err, data, output.String())
+	}
+}
+
+func TestInitPreflightPreservesProjectOnDiscoveryConflicts(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		toml    string
+		message string
+	}{
+		{"instruction budget", "project_doc_max_bytes = 64\n", "instruction limit"},
+		{"disabled server", "[mcp_servers.worktrail]\nurl = 'https://example.org/mcp'\nenabled = false\n", "disabled"},
+		{"required server", "[mcp_servers.worktrail]\nurl = 'https://example.org/mcp'\nrequired = true\n", "required"},
+		{"excluded brief", "[mcp_servers.worktrail]\nurl = 'https://example.org/mcp'\ndisabled_tools = ['brief']\n", "brief tool"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeProjectFixture(t, root, ".codex/config.toml", tt.toml)
+			p := profile{Server: "https://example.org", Workspace: "engineering"}
+			err := setupProject(root, "all", p, true, "", io.Discard)
+			if err == nil || !strings.Contains(err.Error(), tt.message) {
+				t.Fatalf("wrong preflight result: %v", err)
+			}
+			files, err := os.ReadDir(root)
+			if err != nil || len(files) != 1 || files[0].Name() != ".codex" {
+				t.Fatalf("preflight touched other files: %v %v", files, err)
+			}
+			after, err := os.ReadFile(filepath.Join(root, ".codex/config.toml"))
+			if err != nil || string(after) != tt.toml {
+				t.Fatalf("preflight changed config: %v\n%s", err, after)
+			}
+		})
+	}
+}
+
+func writeProjectFixture(t *testing.T, root, path, data string) {
+	t.Helper()
+	path = filepath.Join(root, path)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInitPreservesInstructionLineEndings(t *testing.T) {
+	root := t.TempDir()
+	p := profile{Server: "https://example.org", Workspace: "engineering"}
+	const frontmatter = "---\ndescription: Share project context through Worktrail\nalwaysApply: true\n---\n\n"
+	rule := strings.ReplaceAll(frontmatter+previousInstructions(p.Workspace), "\n", "\r\n")
+	path := ".cursor/rules/worktrail.mdc"
+	writeProjectFixture(t, root, path, rule)
+	if err := setupProject(root, "cursor", p, false, "", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := os.ReadFile(filepath.Join(root, path))
+	expected := strings.ReplaceAll(frontmatter+instructions(p.Workspace), "\n", "\r\n")
+	if err != nil || string(updated) != expected {
+		t.Fatalf("unexpected rule contents: %v\n%s", err, updated)
+	}
+}
+
+func TestInitRejectsClaudeInstructionLinkOutsideProject(t *testing.T) {
+	root := t.TempDir()
+	external := t.TempDir()
+	const original = "# Unrelated instructions\n"
+	writeProjectFixture(t, external, "AGENTS.md", original)
+	target := filepath.Join(external, "AGENTS.md")
+	if err := os.Symlink(target, filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	p := profile{Server: "https://example.org", Workspace: "engineering"}
+	err := setupProject(root, "claude-code", p, true, "", io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "project's AGENTS.md") {
+		t.Fatalf("expected a symlink preflight error: %v", err)
+	}
+	originalFile, err := os.ReadFile(target)
+	if err != nil || string(originalFile) != original {
+		t.Fatalf("external instructions changed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".mcp.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("preflight should leave no MCP file: %v", err)
 	}
 }

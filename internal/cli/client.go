@@ -190,6 +190,25 @@ func (t *token) validate() error {
 	return nil
 }
 
+// Match equivalent origins without changing the configured URL used to key
+// local credentials and pending writes.
+func sameServerOrigin(server string, target *url.URL) bool {
+	configured, err := url.Parse(server)
+	return err == nil && configured.Scheme == target.Scheme && !strings.HasSuffix(target.Host, ":") &&
+		strings.EqualFold(configured.Hostname(), target.Hostname()) &&
+		effectivePort(configured) == effectivePort(target)
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return strings.TrimLeft(port, "0")
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
 func (c *client) login(ctx context.Context, scope, agent string, out io.Writer) error {
 	var code deviceCode
 	err := c.oauth(ctx, "/device_authorization", url.Values{
@@ -200,7 +219,7 @@ func (c *client) login(ctx context.Context, scope, agent string, out io.Writer) 
 	}
 	verification, err := url.Parse(code.VerificationURI)
 	if err != nil || verification.User != nil ||
-		verification.Scheme+"://"+strings.ToLower(verification.Host) != c.Server ||
+		!sameServerOrigin(c.Server, verification) ||
 		code.DeviceCode == "" || code.UserCode == "" || code.ExpiresIn < 1 || code.ExpiresIn > 3600 {
 		return errors.New("invalid device authorization response")
 	}
