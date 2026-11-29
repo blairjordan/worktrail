@@ -576,3 +576,36 @@ func TestCodexHookReadsOnceAndLeavesAcknowledgementExplicit(t *testing.T) {
 		t.Fatalf("unavailable startup must not publish a brief: %q %v", output, err)
 	}
 }
+
+func TestPriorHookRulesUpgradeToHandoffPolicy(t *testing.T) {
+	dir := t.TempDir()
+	p := profile{Server: "https://example.org", Workspace: "engineering"}
+	writeProjectFixture(t, dir, "AGENTS.md", "# Owner rules\n"+hookInstructions(p.Workspace)+"\nOwner footer.\n")
+	if err := setupProject(dir, "codex", p, false, "", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+	if err != nil || string(body) != "# Owner rules\n"+instructions(p.Workspace)+"\nOwner footer.\n" ||
+		!strings.Contains(string(body), "Omit `to_agent`") {
+		t.Fatalf("handoff policy migration failed: %v\n%s", err, body)
+	}
+}
+
+func TestCLIReadOneEventDetailPage(t *testing.T) {
+	server := testhttp.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Workspace string
+			Arguments map[string]int
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil ||
+			r.URL.Path != "/v1/tools/event_detail" || payload.Workspace != "personal" ||
+			payload.Arguments["seq"] != 7 || payload.Arguments["offset"] != 1024 {
+			t.Fatalf("invalid detail request: %s %+v %v", r.URL.Path, payload, err)
+		}
+		apiResponse(w, 200, map[string]any{"offset": 1024, "text": "fixture continuation"})
+	}))
+	out, _, err := execute(t, server.Client(), fixtureEnv(t, server), "", "event_detail", "--seq", "7", "--offset", "1024")
+	if err != nil || !strings.Contains(out, "fixture continuation") {
+		t.Fatalf("detail read failed: %v %q", err, out)
+	}
+}

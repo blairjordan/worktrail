@@ -36,16 +36,17 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"brief":   {options: []option{{"limit", "limit", "int"}, {"token-budget", "token_budget", "int"}}},
-	"ack":     {options: []option{{"seq", "seq", "int"}}, positional: "seq", required: []string{"seq"}},
-	"note":    {options: []option{{"body", "body_md", ""}}, positional: "body_md", required: []string{"body_md"}, event: true},
-	"decide":  {options: []option{{"decision-id", "decision_id", ""}, {"title", "title", ""}, {"rationale", "rationale", ""}, {"supersedes", "supersedes", ""}, {"status", "status", ""}}, required: []string{"title", "rationale"}, event: true},
-	"inbox":   {},
-	"search":  {options: []option{{"query", "query", ""}, {"limit", "limit", "int"}}, positional: "query", required: []string{"query"}},
-	"events":  {options: []option{{"after", "after", "int"}, {"limit", "limit", "int"}}},
-	"message": {options: []option{{"body", "body_md", ""}}, positional: "body_md", required: []string{"body_md"}, event: true},
-	"redact":  {options: []option{{"event-id", "event_id", ""}}, positional: "event_id", required: []string{"event_id"}, event: true},
-	"intent":  {options: []option{{"intent-id", "intent_id", ""}, {"status", "status", ""}, {"body", "body_md", ""}, {"data", "data", "json"}}, required: []string{"status"}, event: true},
+	"brief":        {options: []option{{"limit", "limit", "int"}, {"token-budget", "token_budget", "int"}}},
+	"ack":          {options: []option{{"seq", "seq", "int"}}, positional: "seq", required: []string{"seq"}},
+	"note":         {options: []option{{"body", "body_md", ""}}, positional: "body_md", required: []string{"body_md"}, event: true},
+	"decide":       {options: []option{{"decision-id", "decision_id", ""}, {"title", "title", ""}, {"rationale", "rationale", ""}, {"supersedes", "supersedes", ""}, {"status", "status", ""}}, required: []string{"title", "rationale"}, event: true},
+	"inbox":        {},
+	"search":       {options: []option{{"query", "query", ""}, {"limit", "limit", "int"}, {"after", "after", "int"}}, positional: "query", required: []string{"query"}},
+	"event_detail": {options: []option{{"event-id", "event_id", ""}, {"seq", "seq", "int"}, {"offset", "offset", "int"}}, positional: "event_id"},
+	"events":       {options: []option{{"after", "after", "int"}, {"limit", "limit", "int"}}},
+	"message":      {options: []option{{"body", "body_md", ""}}, positional: "body_md", required: []string{"body_md"}, event: true},
+	"redact":       {options: []option{{"event-id", "event_id", ""}}, positional: "event_id", required: []string{"event_id"}, event: true},
+	"intent":       {options: []option{{"intent-id", "intent_id", ""}, {"status", "status", ""}, {"body", "body_md", ""}, {"data", "data", "json"}}, required: []string{"status"}, event: true},
 	"task_claim": {
 		options: []option{{"task-id", "task_id", ""}, {"version", "version", "int"}, {"lease-seconds", "lease_seconds", "int"}}, positional: "task_id", required: []string{"task_id", "version"}, event: true,
 	},
@@ -82,6 +83,7 @@ const usage = `Usage: worktrail <command> [flags]
   handoff_respond        Respond to a handoff
   handoff_allow          Set the permitted handoff senders
   search QUERY           Search shared state
+  event_detail            Read one event by ID or --seq, continuing with --offset
   events                 List recent events
   decision ID            Get a decision
   message TEXT           Share a message
