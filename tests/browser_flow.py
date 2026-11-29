@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ORIGIN = "http://localhost:8472"
 RESOURCE = ORIGIN + "/mcp"
@@ -56,6 +56,35 @@ def acquire(page, client, agent):
     tokens = post("/token", dict(grant_type="authorization_code", code=reply["code"][0],
                   client_id=client, redirect_uri=CALLBACK, resource=RESOURCE, code_verifier=verifier), form=True)
     return tokens["access_token"]
+
+
+def exercise_board(page, writer):
+    page.goto(ORIGIN + "/board")
+    page.get_by_label("Workspace", exact=True).fill("personal")
+    page.get_by_role("button", name="Connect with passkey").click()
+    page.get_by_label("Agent name").fill("Browser board")
+    page.get_by_label("personal", exact=True).check()
+    page.get_by_role("button", name="Approve").click()
+    page.get_by_role("button", name="Activity", exact=True).click()
+    activity = page.get_by_role("region", name="Activity", exact=True)
+
+    body = "Board review completed."
+    page.get_by_label("Progress note").fill(body)
+    page.get_by_role("button", name="Post note").click()
+    expect(activity.get_by_text(body, exact=True)).to_be_visible()
+
+    # A different agent's write must appear without refreshing the board.
+    live = post("/v1/tools/note", {"workspace": "personal", "arguments": {
+        "body_md": "Second agent confirmed the review.",
+    }}, token=writer)
+    expect(activity.get_by_text(live["body_md"], exact=True)).to_be_visible(timeout=15000)
+    page.get_by_role("button", name=f"Acknowledge through event {live['seq']}", exact=True).click()
+    expect(activity.get_by_text("No unread activity on this page.", exact=True)).to_be_visible()
+
+    # The board acknowledgement belongs only to the board's grant.
+    brief = post("/v1/tools/brief", {"workspace": "personal", "arguments": {}}, token=writer)
+    assert any(event["body_md"] == body for event in brief["events"])
+    assert any(event["id"] == live["id"] for event in brief["events"])
 
 
 def exercise(page, setup):
@@ -122,6 +151,8 @@ def exercise(page, setup):
     ci_row = page.get_by_role("listitem").filter(has=page.get_by_text("CI reader", exact=True))
     ci_row.get_by_role("button", name="Revoke").click()
     post("/v1/tools/brief", {"workspace": "personal", "arguments": {}}, token=token, status=401)
+
+    exercise_board(page, writer)
 
 
 def main():
