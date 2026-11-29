@@ -1,0 +1,133 @@
+"""Exercise a real binary, Chromium passkey, two OAuth grants, REST and MCP."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import selectors
+import subprocess
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+ORIGIN = "http://localhost:8472"
+RESOURCE = ORIGIN + "/mcp"
+CALLBACK = ORIGIN + "/test-callback"
+
+
+def post(path, body, *, token=None, form=False, headers=None, status=200):
+    fields = dict(headers or {})
+    if token:
+        fields["Authorization"] = "Bearer " + token
+    if form:
+        fields["Content-Type"] = "application/x-www-form-urlencoded"
+        data = urllib.parse.urlencode(body).encode()
+    else:
+        fields["Content-Type"] = "application/json"
+        data = json.dumps(body).encode()
+    request = urllib.request.Request(ORIGIN + path, data=data, headers=fields)
+    try:
+        response = urllib.request.urlopen(request, timeout=5)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        assert response.status == status, (path, response.status, status)
+        return json.load(response)
+
+
+def acquire(page, client, agent):
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    expected_state = secrets.token_urlsafe(20)
+    fields = dict(response_type="code", client_id=client, redirect_uri=CALLBACK,
+                  resource=RESOURCE, code_challenge=challenge, code_challenge_method="S256",
+                  state=expected_state, scope="state:read state:write")
+    page.goto(ORIGIN + "/authorize?" + urllib.parse.urlencode(fields))
+    page.get_by_label("Agent name").fill(agent)
+    page.get_by_label("personal", exact=True).check()
+    page.get_by_role("button", name="Approve").click()
+    page.wait_for_url("**/test-callback?**")
+    reply = urllib.parse.parse_qs(urllib.parse.urlsplit(page.url).query)
+    assert reply["state"] == [expected_state]
+    tokens = post("/token", dict(grant_type="authorization_code", code=reply["code"][0],
+                  client_id=client, redirect_uri=CALLBACK, resource=RESOURCE, code_verifier=verifier), form=True)
+    return tokens["access_token"]
+
+
+def exercise(page, setup):
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("WebAuthn.enable")
+    cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+        "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
+        "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True,
+    }})
+    page.goto(setup)
+    page.locator("#passkey button").click()
+    page.wait_for_url(ORIGIN + "/")
+    page.goto(ORIGIN + "/account")
+    page.get_by_role("button", name="Sign out").click()
+    page.goto(ORIGIN + "/login")
+    page.locator("#passkey button").click()
+    page.wait_for_url(ORIGIN + "/")
+
+    client = post("/register", {"client_name": "Integration test", "redirect_uris": [CALLBACK],
+                  "token_endpoint_auth_method": "none"}, status=201)["client_id"]
+    writer = acquire(page, client, "laptop")
+    reader = acquire(page, client, "workstation")
+
+    def call(token, name, args):
+        return post("/v1/tools/" + name, {"workspace": "personal", "arguments": args}, token=token)
+
+    note = call(writer, "note", {"body_md": "Preserve original row order."})
+    brief = call(reader, "brief", {})
+    assert any(event["id"] == note["id"] for event in brief["events"])
+    call(reader, "ack", {"seq": brief["watermark"]})
+    assert call(reader, "brief", {})["events"] == []
+    assert any(event["id"] == note["id"] for event in call(writer, "brief", {})["events"])
+    post("/v1/tools/brief", {"workspace": "another", "arguments": {}}, token=reader, status=403)
+    next_note = call(writer, "note", {"body_md": "Record source timestamps."})
+    mcp_request = {
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "brief", "arguments": {}}}
+    headers = {"Accept": "application/json, text/event-stream",
+               "MCP-Protocol-Version": "2025-11-25"}
+    reply = post("/mcp?workspace=personal", mcp_request, token=reader, headers=headers)
+    assert "result" in reply and not reply["result"].get("isError"), reply.keys()
+    shared = reply["result"]["structuredContent"]
+    assert shared["untrusted"] is True and shared["workspace"] == "personal"
+    assert [event["id"] for event in shared["data"]["events"]] == [next_note["id"]]
+
+    page.goto(ORIGIN + "/agents")
+    reader_row = page.get_by_role("listitem").filter(has=page.get_by_text("workstation", exact=True))
+    reader_row.get_by_role("button", name="Revoke").click()
+    post("/mcp?workspace=personal", mcp_request, token=reader, headers=headers, status=401)
+    post("/v1/tools/brief", {"workspace": "personal", "arguments": {}}, token=reader, status=401)
+    assert call(writer, "brief", {})["agent"] != shared["data"]["agent"]
+
+
+def main():
+    with tempfile.TemporaryDirectory() as data:
+        binary = Path("bin/worktrail").resolve()
+        proc = subprocess.Popen([binary, "serve", "--data", data],
+                                stderr=subprocess.PIPE, text=True, env=os.environ.copy())
+        try:
+            with selectors.DefaultSelector() as pending:
+                pending.register(proc.stderr, selectors.EVENT_READ)
+                assert pending.select(timeout=20), "server did not start"
+                line = proc.stderr.readline()
+            assert line.startswith("Owner setup"), "server could not prepare owner setup"
+            setup = line.split(": ", 1)[1].strip()
+            with sync_playwright() as playwright:
+                with playwright.chromium.launch() as browser:
+                    exercise(browser.new_page(), setup)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,28 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: local-test
+      POSTGRES_DB: worktrail_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d worktrail_test"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+    networks: [tests]
+  check:
+    build:
+      context: ..
+      dockerfile: tests/Dockerfile
+    environment:
+      TEST_POSTGRES_DSN: postgres://postgres:local-test@db/worktrail_test?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+    shm_size: 1gb
+    networks: [tests]
+networks:
+  tests:
+    internal: true

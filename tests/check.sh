@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+go vet ./...
+go test -race ./...
+python tests/browser_flow.py
+WORKTRAIL_POSTGRES_DSN="${TEST_POSTGRES_DSN:?expected an isolated test database}" python tests/browser_flow.py
