@@ -15,6 +15,23 @@ jobs:
         run: make test-local
       - name: Start the shipping image and verify database health
         run: docker compose -p worktrail-shipping up --build --wait --wait-timeout 90
+      - name: Verify agent setup from the shipping image
+        run: |
+          project=$(mktemp -d)
+          git -C "$project" init -q
+          echo 'Preserve this project rule.' > "$project/AGENTS.md"
+          install_harness() {
+            docker compose -p worktrail-shipping run --rm --no-deps \
+              --user "$(id -u):$(id -g)" -v "$project:/project" worktrail \
+              init --dir /project --harness codex --server http://localhost:8472 \
+              --workspace personal --hooks=false
+          }
+          install_harness
+          grep -F 'Preserve this project rule.' "$project/AGENTS.md"
+          grep -F 'http://localhost:8472/mcp' "$project/.codex/config.toml"
+          git -C "$project" add .
+          install_harness
+          git -C "$project" diff --exit-code
       - name: Remove the CI smoke-test container and volume
         if: always()
         run: docker compose -p worktrail-shipping down --volumes
