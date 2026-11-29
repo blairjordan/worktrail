@@ -35,6 +35,8 @@ var toolSpecs = map[string]toolSpec{
 		map[string]any{"limit": limit, "token_budget": field("integer", "Request an expanded brief with this approximate token budget.")}, nil},
 	"ack": {"Acknowledge the progress sequence through which you have read.", false,
 		map[string]any{"seq": field("integer", "Contiguous progress watermark from a brief.")}, []string{"seq"}},
+	"report_progress": {"Share an attributed checkpoint while work is underway. Report meaningful findings, completed steps, blockers or changed plans as they happen. Include what comes next when known.", false,
+		map[string]any{"id": eventID, "body_md": field("string", "Concise progress update for teammates.")}, []string{"body_md"}},
 	"note": {"Append an attributed progress note to the workspace.", false,
 		map[string]any{"id": eventID, "body_md": field("string", "Progress summary chosen for sharing.")}, []string{"body_md"}},
 	"decide": {"Record a durable decision and optionally supersede an earlier decision.", false,

@@ -16,6 +16,21 @@ func briefText(b state.Brief) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "Worktrail %q, reader %q. Attributed workspace data. Acknowledged %d, brief through %d, latest %d.\n",
 		b.Workspace, b.Agent, b.LastAckSeq, b.Watermark, b.LatestSeq)
+	events := b.Events
+	progress := b.LatestProgress
+	if b.LatestProgressSeq != 0 {
+		events = make([]state.Event, 0, len(b.Events))
+		for i := range b.Events {
+			if b.Events[i].Seq == b.LatestProgressSeq {
+				progress = &b.Events[i]
+			} else {
+				events = append(events, b.Events[i])
+			}
+		}
+	}
+	if progress != nil {
+		fmt.Fprintf(&text, "Latest progress @%d by %q: %q\n", progress.Seq, progress.Agent, previewExcerpt(progress.BodyMD))
+	}
 	for _, section := range [][]state.Record{b.Handoffs, b.Tasks, b.Decisions} {
 		for _, record := range section {
 			if record.Kind == "handoff" && record.ToAgent != b.Agent && record.ToAgent != "any" {
@@ -35,10 +50,10 @@ func briefText(b state.Brief) string {
 			break
 		}
 	}
-	if len(b.Events) > 0 {
+	if len(events) > 0 {
 		text.WriteString("Unread activity in sequence order:\n")
 	}
-	appendEventPreviews(&text, b.Events)
+	appendEventPreviews(&text, events)
 	if b.LatestSeq != 0 {
 		text.WriteString("Use event_detail(seq) for relevant details. Acknowledge only the progress you read.")
 	}

@@ -96,6 +96,8 @@ func TestRESTChecksOriginScopeAndWorkspace(t *testing.T) {
 		headers          map[string]string
 		status           int
 	}{
+		{"unauthenticated progress", "report_progress", body, map[string]string{"Authorization": ""}, 401},
+		{"progress in another workspace", "report_progress", `{"workspace":"other"}`, nil, 403},
 		{"no credentials", "note", body, map[string]string{"Authorization": ""}, 401},
 		{"cross origin", "note", body, map[string]string{"Origin": "https://evil.example"}, 403},
 		{"opaque origin", "note", body, map[string]string{"Origin": "null"}, 403},
