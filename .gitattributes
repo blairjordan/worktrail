@@ -1,0 +1,3 @@
+# Keep LF line endings in every checkout, including Windows clones with
+# core.autocrlf enabled. Scripts and generated configs must stay POSIX.
+* text=auto eol=lf
