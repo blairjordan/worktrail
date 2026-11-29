@@ -1,0 +1,9 @@
+services:
+  worktrail:
+    build: .
+    ports:
+      - "127.0.0.1:8472:8472"
+    volumes:
+      - workspace:/data
+volumes:
+  workspace:
