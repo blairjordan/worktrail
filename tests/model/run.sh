@@ -32,11 +32,9 @@ download() {
 
 release=b12754
 asset="llama-${release}-bin-ubuntu-x64.tar.gz"
-release_api="https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/$release"
-download "$release_api" "$scratch/release.json"
-digest=$(jq -er --arg asset "$asset" '.assets[] | select(.name == $asset) | .digest | select(test("^sha256:[a-f0-9]{64}$"))' "$scratch/release.json")
+asset_sha=213a083eaf5beed7b525e3e87686f8135b00a8ad8ee0f408c1fe5148169d6c19
 download "https://github.com/ggml-org/llama.cpp/releases/download/$release/$asset" "$scratch/$asset"
-printf '%s  %s\n' "${digest#sha256:}" "$scratch/$asset" | sha256sum -c --status
+printf '%s  %s\n' "$asset_sha" "$scratch/$asset" | sha256sum -c --status
 tar -xzf "$scratch/$asset" -C "$scratch"
 server=$(find "$scratch" -type f -name llama-server -print -quit)
 test -x "$server"
