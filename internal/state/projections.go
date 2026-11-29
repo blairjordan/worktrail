@@ -186,6 +186,9 @@ func (o operation) redact(id string) error {
 		string(data), o.now.UnixMilli(), o.workspace, id); err != nil {
 		return err
 	}
+	if err := o.unindexEvent(target.Seq); err != nil {
+		return err
+	}
 	if _, err := o.exec(`DELETE FROM qw_state_record WHERE workspace = ?`, o.workspace); err != nil {
 		return err
 	}

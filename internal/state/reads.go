@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -38,27 +37,16 @@ func pageLimit(args map[string]any) int {
 }
 
 func (o operation) events(after int64, limit int) (EventPage, error) {
-	return o.eventPage(after, limit, "")
-}
-
-func (o operation) search() (EventPage, error) {
-	query := strings.ToLower(strings.TrimSpace(str(o.args, "query")))
-	query = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(query)
-	return o.eventPage(0, pageLimit(o.args), "%"+query+"%")
-}
-
-func (o operation) eventPage(after int64, limit int, pattern string) (EventPage, error) {
-	page := EventPage{Events: make([]Event, 0), Watermark: after}
-	query := `SELECT ` + eventColumns + ` FROM qw_state_event WHERE workspace = ? AND seq > ?`
-	args := []any{o.workspace, after}
-	if pattern != "" {
-		query += ` AND (LOWER(body_md) LIKE ? ESCAPE '!' OR LOWER(data) LIKE ? ESCAPE '!' OR LOWER(subject_id) LIKE ? ESCAPE '!')`
-		args = append(args, pattern, pattern, pattern)
-	}
-	rows, err := o.query(query+` ORDER BY seq LIMIT ?`, append(args, limit+1)...)
+	rows, err := o.query(`SELECT `+eventColumns+` FROM qw_state_event WHERE workspace = ? AND seq > ? ORDER BY seq LIMIT ?`,
+		o.workspace, after, limit+1)
 	if err != nil {
-		return page, err
+		return EventPage{}, err
 	}
+	return readEventPage(rows, after, limit)
+}
+
+func readEventPage(rows *sql.Rows, after int64, limit int) (EventPage, error) {
+	page := EventPage{Events: make([]Event, 0), Watermark: after}
 	defer rows.Close()
 	for rows.Next() {
 		if len(page.Events) == limit {

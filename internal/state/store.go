@@ -77,15 +77,14 @@ func New(db *sql.DB, dialect string) (*Store, error) {
 		return nil, fmt.Errorf("unsupported state SQL dialect %q", dialect)
 	}
 	s := &Store{db: db, dialect: dialect, now: time.Now, subs: map[string]map[chan struct{}]struct{}{}}
-	for _, migration := range migrations {
-		if _, err := db.Exec(migration); err != nil {
-			return nil, fmt.Errorf("migrate workspace state: %w", err)
-		}
+	if err := s.migrate(); err != nil {
+		return nil, fmt.Errorf("migrate workspace state: %w", err)
 	}
 	return s, nil
 }
 
 var migrations = []string{
+	`CREATE TABLE IF NOT EXISTS qw_state_schema (feature TEXT PRIMARY KEY)`,
 	`CREATE TABLE IF NOT EXISTS qw_state_workspace (workspace TEXT PRIMARY KEY, seq BIGINT NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS qw_state_event (
 		workspace TEXT NOT NULL, seq BIGINT NOT NULL, id TEXT NOT NULL, agent TEXT NOT NULL,
@@ -260,6 +259,9 @@ func (o *operation) append(tool string) (Event, error) {
 	}
 	if _, err := o.exec(`INSERT INTO qw_state_event (`+eventColumns+`, fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		event.Seq, event.ID, event.Workspace, event.Agent, event.Kind, event.SubjectID, event.BodyMD, string(data), event.CreatedAt.UnixMilli(), nil, fingerprint); err != nil {
+		return Event{}, err
+	}
+	if err := o.s.indexEvent(o.tx, event); err != nil {
 		return Event{}, err
 	}
 	if event.Kind == "event.redacted" {

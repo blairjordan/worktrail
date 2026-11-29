@@ -1,0 +1,184 @@
+package state
+
+import (
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"unicode"
+)
+
+// migrate installs search and backfills existing, visible events in one
+// transaction. A second server sees either the old schema or a complete index.
+func (s *Store) migrate() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if s.dialect == "postgres" {
+		// Serialize schema installation across servers sharing this database.
+		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(193720817, 1)`); err != nil {
+			return err
+		}
+	}
+	for _, migration := range migrations {
+		if _, err := tx.Exec(migration); err != nil {
+			return err
+		}
+	}
+	marker, err := tx.Exec(`INSERT INTO qw_state_schema (feature) VALUES ('keyword_search_v1') ON CONFLICT (feature) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	installed, err := marker.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if installed != 0 {
+		if err := s.installSearch(tx); err != nil {
+			return fmt.Errorf("install keyword search: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) installSearch(tx *sql.Tx) error {
+	if s.dialect == "sqlite" {
+		if _, err := tx.Exec(`CREATE VIRTUAL TABLE qw_state_search USING fts5(workspace, seq UNINDEXED, document)`); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(`CREATE TABLE qw_state_search (
+			workspace TEXT NOT NULL, seq BIGINT NOT NULL, document TSVECTOR NOT NULL,
+			PRIMARY KEY (workspace, seq)
+		)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`LOCK TABLE qw_state_event IN SHARE MODE`); err != nil {
+			return err
+		}
+	}
+	const backfillBatch = 100
+	workspace, seq := "", int64(0)
+	for {
+		rows, err := tx.Query(s.bind(`SELECT `+eventColumns+` FROM qw_state_event
+			WHERE redacted_at IS NULL AND (workspace, seq) > (?, ?) ORDER BY workspace, seq LIMIT ?`), workspace, seq, backfillBatch)
+		if err != nil {
+			return err
+		}
+		page, err := readEventPage(rows, seq, backfillBatch)
+		if err != nil {
+			return err
+		}
+		for _, event := range page.Events {
+			if err := s.indexEvent(tx, event); err != nil {
+				return err
+			}
+			workspace, seq = event.Workspace, event.Seq
+		}
+		if len(page.Events) < backfillBatch {
+			break
+		}
+	}
+	if s.dialect == "postgres" {
+		_, err := tx.Exec(`CREATE INDEX qw_state_search_document ON qw_state_search USING GIN (document)`)
+		return err
+	}
+	return nil
+}
+
+func (s *Store) indexEvent(tx *sql.Tx, event Event) error {
+	var text strings.Builder
+	text.WriteString(event.SubjectID)
+	text.WriteByte(' ')
+	text.WriteString(event.BodyMD)
+	appendSearchText(&text, event.Data)
+	document := strings.Join(searchWords(text.String()), " ")
+	if s.dialect == "sqlite" {
+		_, err := tx.Exec(`INSERT INTO qw_state_search (workspace, seq, document) VALUES (?, ?, ?)`,
+			workspaceToken(event.Workspace), event.Seq, document)
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO qw_state_search (workspace, seq, document)
+		VALUES ($1, $2, to_tsvector('pg_catalog.simple', $3))`, event.Workspace, event.Seq, document)
+	return err
+}
+
+func appendSearchText(text *strings.Builder, value any) {
+	switch value := value.(type) {
+	case string:
+		text.WriteByte(' ')
+		text.WriteString(value)
+	case []any:
+		for _, item := range value {
+			appendSearchText(text, item)
+		}
+	case map[string]any:
+		for _, item := range value {
+			appendSearchText(text, item)
+		}
+	}
+}
+
+func workspaceMatch(workspace string) string {
+	return `workspace : "` + workspaceToken(workspace) + `"`
+}
+
+// Encode the ID as one token so the FTS query can filter by the exact workspace
+// independently of punctuation, tokenizer case-folding and rowid changes.
+func workspaceToken(workspace string) string {
+	return "w" + hex.EncodeToString([]byte(workspace))
+}
+
+func searchWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+	})
+}
+
+func (o operation) unindexEvent(seq int64) error {
+	if o.s.dialect == "sqlite" {
+		_, err := o.exec(`DELETE FROM qw_state_search WHERE qw_state_search MATCH ? AND seq = ?`, workspaceMatch(o.workspace), seq)
+		return err
+	}
+	_, err := o.exec(`DELETE FROM qw_state_search WHERE workspace = ? AND seq = ?`, o.workspace, seq)
+	return err
+}
+
+func (o operation) search() (EventPage, error) {
+	query := str(o.args, "query")
+	if len(query) > 4096 {
+		return EventPage{}, problem(400, "search query exceeds 4096 bytes")
+	}
+	terms := searchWords(query)
+	if len(terms) == 0 {
+		return EventPage{Events: []Event{}}, nil
+	}
+	if len(terms) > 64 {
+		return EventPage{}, problem(400, "search query exceeds 64 keywords")
+	}
+	limit := pageLimit(o.args)
+	var rows *sql.Rows
+	var err error
+	if o.s.dialect == "sqlite" {
+		for i, term := range terms {
+			terms[i] = `"` + term + `"*`
+		}
+		match := workspaceMatch(o.workspace) + " AND document : (" + strings.Join(terms, " AND ") + ")"
+		rows, err = o.query(`SELECT `+eventColumns+` FROM qw_state_event WHERE workspace = ? AND redacted_at IS NULL
+			AND seq IN (SELECT seq FROM qw_state_search WHERE qw_state_search MATCH ?) ORDER BY seq LIMIT ?`,
+			o.workspace, match, limit+1)
+	} else {
+		for i, term := range terms {
+			terms[i] = `'` + term + `':*`
+		}
+		rows, err = o.query(`SELECT `+eventColumns+` FROM qw_state_event WHERE workspace = ? AND redacted_at IS NULL
+			AND seq IN (SELECT seq FROM qw_state_search WHERE workspace = ? AND document @@ to_tsquery('pg_catalog.simple', ?))
+			ORDER BY seq LIMIT ?`, o.workspace, o.workspace, strings.Join(terms, " & "), limit+1)
+	}
+	if err != nil {
+		return EventPage{}, err
+	}
+	return readEventPage(rows, 0, limit)
+}
