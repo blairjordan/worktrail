@@ -93,6 +93,7 @@ const usage = `Usage: worktrail <command> [flags]
   hook HARNESS EVENT     Run a harness lifecycle hook
 
 Options shared by commands: --server, --workspace, --data-dir.
+Use --profile to select a separate set of CLI credentials and pending writes.
 Run worktrail <command> --help for command flags. Put flags before positional arguments.
 `
 
@@ -148,7 +149,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	f.StringVar(&p.Server, "server", p.Server, "Worktrail server origin")
 	f.StringVar(&p.Workspace, "workspace", p.Workspace, "Workspace slug")
 	f.StringVar(&p.DataDir, "data-dir", p.DataDir, "Local outbox and credentials directory")
-	var jsonInput, scope, agent, dir, summary string
+	var jsonInput, scope, agent, dir, summary, profileName, hookBinary string
+	if name != "init" {
+		f.StringVar(&profileName, "profile", env("WORKTRAIL_PROFILE"), "Local credential and outbox profile")
+	}
 	var hooks, device bool
 	switch name {
 	case "login":
@@ -159,6 +163,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		f.StringVar(&harness, "harness", "all", "claude-code, cursor, codex, or all")
 		f.StringVar(&dir, "dir", ".", "Project root")
 		f.BoolVar(&hooks, "hooks", true, "Install lifecycle hooks for Claude Code and Cursor")
+		f.StringVar(&hookBinary, "hook-bin", "", "Path to worktrail when the harness PATH lacks it")
 	case "hook":
 		f.StringVar(&summary, "summary", "", "Explicit summary to share at session end")
 	case "sync", "outbox", "agents":
@@ -213,7 +218,17 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 			}
 		}
 		p.DataDir = dataDir
-		return setupProject(dir, harness, p, hooks, out)
+		if hookBinary != "" {
+			hookBinary, err = filepath.Abs(hookBinary)
+			if err != nil {
+				return err
+			}
+			info, err := os.Stat(hookBinary)
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+				return errors.New("--hook-bin must point to an executable file")
+			}
+		}
+		return setupProject(dir, harness, p, hooks, hookBinary, out)
 	}
 	if name == "login" && !device {
 		return errors.New("login requires browser approval with a device code")
@@ -235,6 +250,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 			return err
 		}
 		p.DataDir = filepath.Join(base, "worktrail")
+	}
+	if profileName != "" {
+		if !workspaceSlug.MatchString(profileName) {
+			return errors.New("profile must be a lowercase name up to 64 characters")
+		}
+		p.DataDir = filepath.Join(p.DataDir, "profiles", profileName)
 	}
 	db, err := p.openDB(ctx)
 	if err != nil {

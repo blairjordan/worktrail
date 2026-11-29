@@ -194,12 +194,12 @@ func TestInitPreservesExistingConfigAndIsIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("AGENTS.md", "# Existing project rules\n")
+	write("AGENTS.md", "# Existing project rules\n\n"+legacyInstructions("personal")+"\nKeep this suffix.\n")
 	write(".codex/config.toml", "# user's comment\n[mcp_servers.other]\ncommand = 'other'\n")
 	write(".mcp.json", `{"mcpServers":{"other":{"command":"other"}},"private":true}`)
 	write(".claude/settings.json", `{"hooks":{"SessionStart":[{"matcher":"resume","hooks":[{"type":"command","command":"other"}]}]}}`)
 	p := profile{Server: "https://example.org", Workspace: "personal"}
-	if err := setupProject(dir, "all", p, true, io.Discard); err != nil {
+	if err := setupProject(dir, "all", p, true, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	first := make(map[string][]byte)
@@ -217,12 +217,14 @@ func TestInitPreservesExistingConfigAndIsIdempotent(t *testing.T) {
 		}
 	}
 	if !bytes.HasPrefix(first["AGENTS.md"], []byte("# Existing project rules\n")) ||
+		!bytes.HasSuffix(first["AGENTS.md"], []byte("Keep this suffix.\n")) ||
+		bytes.Contains(first["AGENTS.md"], []byte("worktrail brief")) ||
 		!bytes.HasPrefix(first[".codex/config.toml"], []byte("# user's comment\n[mcp_servers.other]\ncommand = 'other'\n")) ||
 		!bytes.Contains(first[".mcp.json"], []byte(`"private": true`)) ||
 		!bytes.Contains(first[".claude/settings.json"], []byte(`"matcher": "resume"`)) {
 		t.Fatal("existing configuration was overwritten")
 	}
-	if err := setupProject(dir, "all", p, true, io.Discard); err != nil {
+	if err := setupProject(dir, "all", p, true, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	for path, original := range first {
@@ -232,7 +234,7 @@ func TestInitPreservesExistingConfigAndIsIdempotent(t *testing.T) {
 		}
 	}
 	p.Server = "https://other.example.org"
-	if err := setupProject(dir, "all", p, true, io.Discard); err == nil {
+	if err := setupProject(dir, "all", p, true, "", io.Discard); err == nil {
 		t.Fatal("init silently changed an existing endpoint")
 	}
 }
@@ -285,5 +287,92 @@ func TestHooksShareOnlyExplicitSummaryAndAcknowledgeRenderedWatermark(t *testing
 	defer mutex.Unlock()
 	if got := fmt.Sprint(requests); got != "[/v1/tools/brief /v1/tools/ack /v1/tools/note]" {
 		t.Fatalf("unexpected hook requests: %s", got)
+	}
+}
+
+func TestNamedProfilesKeepHookCredentialsAndCursorsSeparate(t *testing.T) {
+	var mutex sync.Mutex
+	var acknowledgements []string
+	srv := testhttp.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		access := r.Header.Get("Authorization")
+		seq := int64(5)
+		if access == "Bearer cursor-fixture" {
+			seq = 9
+		} else if access != "Bearer claude-code-fixture" {
+			t.Errorf("wrong profile credentials: %q", access)
+			apiResponse(w, 401, map[string]string{"error": "invalid_token"})
+			return
+		}
+		if r.URL.Path == "/v1/tools/ack" {
+			var request struct {
+				Arguments struct {
+					Seq int64 `json:"seq"`
+				} `json:"arguments"`
+			}
+			if json.NewDecoder(r.Body).Decode(&request) != nil || request.Arguments.Seq != seq {
+				t.Errorf("wrong watermark for %s", access)
+			}
+			mutex.Lock()
+			acknowledgements = append(acknowledgements, access)
+			mutex.Unlock()
+		}
+		apiResponse(w, 200, map[string]any{"workspace": "personal", "watermark": seq})
+	}))
+	env := fixtureEnv(t, srv)
+	delete(env, "WORKTRAIL_TOKEN")
+	for _, harness := range []string{"claude-code", "cursor"} {
+		var p = profile{Server: srv.URL, DataDir: filepath.Join(env["WORKTRAIL_DATA_DIR"], "profiles", harness)}
+		if err := privateDir(p.DataDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.writeToken(token{AccessToken: harness + "-fixture", AgentID: harness}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := execute(t, srv.Client(), env, "", "brief", "--profile", harness); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := execute(t, srv.Client(), env, `{"session_id":"same"}`, "hook", harness, "session-start", "--profile", harness); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, harness := range []string{"cursor", "claude-code"} {
+		if _, _, err := execute(t, srv.Client(), env, `{"session_id":"same"}`, "hook", harness, "session-end", "--profile", harness); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mutex.Lock()
+	defer mutex.Unlock()
+	if got := fmt.Sprint(acknowledgements); got != "[Bearer cursor-fixture Bearer claude-code-fixture]" {
+		t.Fatalf("wrong hook profiles: %s", got)
+	}
+	if _, _, err := execute(t, srv.Client(), env, "", "brief"); err == nil || !strings.Contains(err.Error(), "sign in") {
+		t.Fatalf("default CLI implicitly reused a profile: %v", err)
+	}
+}
+
+func TestInitUpgradesManagedHookCommandAndPreservesOptions(t *testing.T) {
+	p := profile{Server: "https://example.org", Workspace: "personal"}
+	legacy := hookCommand("claude-code", "session-start", p, "", false)
+	data, err := json.Marshal(map[string]any{"hooks": map[string]any{
+		"SessionStart": []any{map[string]any{
+			"matcher": "resume", "hooks": []any{map[string]any{"command": legacy, "timeout": 40}},
+		}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, err := configureHooks(data, "claude-code", p, "")
+	if err != nil || !bytes.Contains(named, []byte("--profile 'claude-code'")) ||
+		!bytes.Contains(named, []byte(`"matcher": "resume"`)) || !bytes.Contains(named, []byte(`"timeout": 40`)) {
+		t.Fatalf("upgrade changed hook options: %s %v", named, err)
+	}
+	absolute := filepath.Join(t.TempDir(), "worktrail binaries", "worktrail")
+	after, err := configureHooks(named, "claude-code", p, absolute)
+	if err != nil || !bytes.Contains(after, []byte(shellWord(absolute)+" hook ")) {
+		t.Fatalf("upgrade did not apply a fixed executable: %s %v", after, err)
+	}
+	again, err := configureHooks(after, "claude-code", p, absolute)
+	if err != nil || !bytes.Equal(after, again) {
+		t.Fatalf("second run changed managed hooks: %v", err)
 	}
 }
