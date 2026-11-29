@@ -82,19 +82,22 @@ func (s *server) protectOrigin(next http.HandlerFunc) http.HandlerFunc {
 func (s *server) authenticate(w http.ResponseWriter, r *http.Request, workspace, scope string) (string, bool) {
 	agent, err := s.auth.Authenticate(r, workspace, scope)
 	if err != nil {
-		s.writeAuthError(w, err)
+		s.writeAuthError(w, err, scope)
 		return "", false
 	}
 	return agent, true
 }
 
-func (s *server) writeAuthError(w http.ResponseWriter, err error) {
+func (s *server) writeAuthError(w http.ResponseWriter, err error, scope string) {
 	switch {
 	case errors.Is(err, auth.ErrUnauthorized):
-		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.auth.ResourceMetadataURL()+`"`)
+		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata=`+strconv.Quote(s.auth.ResourceMetadataURL()))
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "a valid bearer token is required"})
 	case errors.Is(err, auth.ErrForbidden):
-		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		if errors.Is(err, auth.ErrInsufficientScope) {
+			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope=`+strconv.Quote(scope)+
+				`, resource_metadata=`+strconv.Quote(s.auth.ResourceMetadataURL()))
+		}
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "access is denied for this workspace or tool"})
 	default:
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "authentication is unavailable"})
@@ -105,7 +108,7 @@ func (s *server) listAgents(agents agentManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		result, err := agents.ListAgents(r, r.URL.Query().Get("workspace"))
 		if err != nil {
-			s.writeAuthError(w, err)
+			s.writeAuthError(w, err, "")
 			return
 		}
 		writeJSON(w, http.StatusOK, result)
@@ -115,7 +118,7 @@ func (s *server) listAgents(agents agentManager) http.HandlerFunc {
 func (s *server) revokeAgent(agents agentManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := agents.RevokeAgent(r, r.URL.Query().Get("workspace"), r.PathValue("agent_id")); err != nil {
-			s.writeAuthError(w, err)
+			s.writeAuthError(w, err, "")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
