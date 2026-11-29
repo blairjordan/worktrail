@@ -8,8 +8,7 @@ import (
 	"unicode"
 )
 
-// migrate installs search and backfills existing, visible events in one
-// transaction. A second server sees either the old schema or a complete index.
+// migrate installs schema features and backfills their indexes atomically.
 func (s *Store) migrate() error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -27,17 +26,25 @@ func (s *Store) migrate() error {
 			return err
 		}
 	}
-	marker, err := tx.Exec(`INSERT INTO qw_state_schema (feature) VALUES ('keyword_search_v1') ON CONFLICT (feature) DO NOTHING`)
-	if err != nil {
-		return err
-	}
-	installed, err := marker.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if installed != 0 {
-		if err := s.installSearch(tx); err != nil {
-			return fmt.Errorf("install keyword search: %w", err)
+	for _, feature := range []struct {
+		name    string
+		install func(*sql.Tx) error
+	}{
+		{"keyword_search_v1", s.installSearch},
+		{"active_projection_v1", s.installRecordIndex},
+	} {
+		marker, err := tx.Exec(s.bind(`INSERT INTO qw_state_schema (feature) VALUES (?) ON CONFLICT (feature) DO NOTHING`), feature.name)
+		if err != nil {
+			return err
+		}
+		installed, err := marker.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if installed != 0 {
+			if err := feature.install(tx); err != nil {
+				return fmt.Errorf("install %s: %w", feature.name, err)
+			}
 		}
 	}
 	return tx.Commit()
@@ -137,12 +144,29 @@ func searchWords(text string) []string {
 	})
 }
 
-func (o operation) unindexEvent(seq int64) error {
+func (o operation) unindexEvent(target Event) error {
 	if o.s.dialect == "sqlite" {
-		_, err := o.exec(`DELETE FROM qw_state_search WHERE qw_state_search MATCH ? AND seq = ?`, workspaceMatch(o.workspace), seq)
+		const remove = `DELETE FROM qw_state_search WHERE qw_state_search MATCH ? AND seq = ?`
+		workspace := workspaceMatch(o.workspace)
+		// Every indexed document starts with its subject. Usually the exact
+		// subject limits the lookup to one event or a short lifecycle, instead
+		// of enumerating the workspace posting list under the writer lock.
+		if subject := strings.Join(searchWords(target.SubjectID), " "); subject != "" {
+			result, err := o.exec(remove, workspace+` AND document : "`+subject+`"`, target.Seq)
+			if err != nil {
+				return err
+			}
+			removed, err := result.RowsAffected()
+			if err != nil || removed > 0 {
+				return err
+			}
+		}
+		// A punctuation-only or unsupported Unicode subject may have no
+		// searchable terms in SQLite. Always remove by sequence in that case.
+		_, err := o.exec(remove, workspace, target.Seq)
 		return err
 	}
-	_, err := o.exec(`DELETE FROM qw_state_search WHERE workspace = ? AND seq = ?`, o.workspace, seq)
+	_, err := o.exec(`DELETE FROM qw_state_search WHERE workspace = ? AND seq = ?`, o.workspace, target.Seq)
 	return err
 }
 

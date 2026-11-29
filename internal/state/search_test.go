@@ -26,7 +26,7 @@ func TestPostgresKeywordSearch(t *testing.T) {
 func exerciseKeywordSearch(t *testing.T, s *Store, first, second string) {
 	t.Helper()
 	decision := call(t, s, first, "author", "decide", map[string]any{
-		"title": "Snapshot staging", "rationale": "Keep archive rotation predictable",
+		"decision_id": "---", "title": "Snapshot staging", "rationale": "Keep archive rotation predictable",
 	}).(Event)
 	note := call(t, s, first, "author", "note", map[string]any{"body_md": "Archive this regularly"}).(Event)
 	call(t, s, second, "author", "note", map[string]any{"body_md": "Snapshot archive rotation"})

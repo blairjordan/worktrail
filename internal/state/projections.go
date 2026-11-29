@@ -37,15 +37,23 @@ type Record struct {
 	RedactedAt     *time.Time        `json:"redacted_at,omitempty"`
 }
 
-func (o operation) project(event Event) error {
-	kind, action, _ := strings.Cut(event.Kind, ".")
+func projectionKind(eventKind string) (kind, action string) {
+	kind, action, _ = strings.Cut(eventKind, ".")
 	switch kind {
 	case "decision", "task", "handoff":
+		if eventKind == "handoff.allow" {
+			kind = "handoff_policy"
+		}
+		return kind, action
 	default:
-		return nil
+		return "", ""
 	}
-	if event.Kind == "handoff.allow" {
-		kind = "handoff_policy"
+}
+
+func (o operation) project(event Event) error {
+	kind, action := projectionKind(event.Kind)
+	if kind == "" {
+		return nil
 	}
 	record, err := o.record(kind, event.SubjectID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -140,9 +148,12 @@ func (o operation) saveRecord(record Record) error {
 	if err != nil {
 		return err
 	}
-	_, err = o.exec(`INSERT INTO qw_state_record (workspace, kind, id, seq, document) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (workspace, kind, id) DO UPDATE SET seq = excluded.seq, document = excluded.document`,
-		o.workspace, record.Kind, record.ID, record.SourceSeq, string(document))
+	index := indexRecord(record)
+	_, err = o.exec(`INSERT INTO qw_state_record (workspace, kind, id, seq, document, lane, recipient, sender, available_until)
+		VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?)
+		ON CONFLICT (workspace, kind, id) DO UPDATE SET seq = excluded.seq, document = excluded.document,
+		lane = excluded.lane, recipient = excluded.recipient, sender = excluded.sender, available_until = excluded.available_until`,
+		o.workspace, record.Kind, record.ID, record.SourceSeq, string(document), index.lane, index.recipient, index.sender, index.until)
 	return err
 }
 
@@ -186,8 +197,11 @@ func (o operation) redact(id string) error {
 		string(data), o.now.UnixMilli(), o.workspace, id); err != nil {
 		return err
 	}
-	if err := o.unindexEvent(target.Seq); err != nil {
+	if err := o.unindexEvent(target); err != nil {
 		return err
+	}
+	if kind, _ := projectionKind(target.Kind); kind == "" {
+		return nil
 	}
 	if _, err := o.exec(`DELETE FROM qw_state_record WHERE workspace = ?`, o.workspace); err != nil {
 		return err

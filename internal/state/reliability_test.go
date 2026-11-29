@@ -144,3 +144,29 @@ func TestSQLiteBackupRestoresCursorsSearchAndReplay(t *testing.T) {
 		t.Fatalf("first new sequence after restore = %d, want 4", fresh.Seq)
 	}
 }
+
+func TestSQLiteRedactingStandaloneContentPreservesExistingProjection(t *testing.T) {
+	s, _ := newSQLite(t)
+	decision := call(t, s, "team", "author", "decide", map[string]any{
+		"title": "Existing decision", "rationale": "Keep projection unchanged",
+	}).(Event)
+	before := call(t, s, "team", "reader", "decision", map[string]any{"decision_id": decision.SubjectID}).(Record)
+	note := call(t, s, "team", "author", "note", map[string]any{"body_md": "Remove the scratch text"}).(Event)
+	if _, err := s.db.Exec(`CREATE TRIGGER forbid_projection_replay BEFORE DELETE ON qw_state_record
+		BEGIN SELECT RAISE(FAIL, 'standalone content should not rebuild projections'); END`); err != nil {
+		t.Fatal(err)
+	}
+	redaction := call(t, s, "team", "owner", "redact", map[string]any{"event_id": note.ID}).(Event)
+	page := call(t, s, "team", "reader", "events", map[string]any{"after": decision.Seq}).(EventPage)
+	if len(page.Events) != 2 || page.Events[0].RedactedAt == nil || page.Events[0].BodyMD != "" || page.Events[1].ID != redaction.ID {
+		t.Fatalf("standalone redaction did not update the committed log: %#v", page)
+	}
+	search := call(t, s, "team", "reader", "search", map[string]any{"query": "scratch text"}).(EventPage)
+	if len(search.Events) != 0 {
+		t.Fatalf("standalone redaction left searchable content: %#v", search)
+	}
+	after := call(t, s, "team", "reader", "decision", map[string]any{"decision_id": decision.SubjectID}).(Record)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("standalone redaction changed the existing projection: %#v -> %#v", before, after)
+	}
+}

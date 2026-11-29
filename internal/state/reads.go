@@ -1,10 +1,12 @@
 package state
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -125,15 +127,14 @@ func (o operation) brief() (Brief, error) {
 	}
 	result.HasMore = result.Watermark < result.LatestSeq
 	for _, section := range []struct {
-		kind        string
+		lane        string
 		destination *[]Record
-		keep        func(Record) bool
 	}{
-		{"decision", &result.Decisions, func(record Record) bool { return record.Status != "superseded" }},
-		{"task", &result.Tasks, func(record Record) bool { return record.State != "done" }},
-		{"handoff", &result.Handoffs, func(record Record) bool { return record.Status == "waiting" && !expired(record, o.now) }},
+		{currentDecision, &result.Decisions},
+		{openTask, &result.Tasks},
+		{waitingHandoff, &result.Handoffs},
 	} {
-		records, err := o.records(section.kind, limit+1, section.keep)
+		records, err := o.currentRecords(section.lane, limit+1)
 		if err != nil {
 			return result, err
 		}
@@ -153,42 +154,79 @@ func (o operation) brief() (Brief, error) {
 	return result, err
 }
 
+const selectRecordDocuments = `SELECT document FROM qw_state_record WHERE workspace = ?`
+const recordOrder = ` ORDER BY seq DESC, id LIMIT ?`
+
+func (o operation) currentRecords(lane string, limit int) ([]Record, error) {
+	if lane == waitingHandoff {
+		return o.selectRecords(selectRecordDocuments+` AND lane = 'waiting_handoff' AND available_until > ?`+recordOrder,
+			o.workspace, o.now.UnixMilli(), limit)
+	}
+	return o.selectRecords(selectRecordDocuments+` AND lane = ?`+recordOrder, o.workspace, lane, limit)
+}
+
 func (o operation) inbox() ([]Record, error) {
 	policy, err := o.record("handoff_policy", o.agent)
 	hasPolicy := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	return o.records("handoff", maxPageSize, func(record Record) bool {
-		if record.Status == "accepted" {
-			return record.RecipientAgent == o.agent
-		}
-		if record.Status != "waiting" || expired(record, o.now) {
-			return false
-		}
-		addressed := record.ToAgent == o.agent || record.ToAgent == "any" && record.FromAgent != o.agent
-		return addressed && (!hasPolicy || slices.Contains(policy.Senders, record.FromAgent))
-	})
-}
-
-func (o operation) records(kind string, limit int, keep func(Record) bool) ([]Record, error) {
-	result := make([]Record, 0)
-	rows, err := o.query(`SELECT document FROM qw_state_record WHERE workspace = ? AND kind = ? ORDER BY seq DESC, id`, o.workspace, kind)
+	inbox, err := o.selectRecords(selectRecordDocuments+` AND lane = ? AND recipient = ?`+recordOrder,
+		o.workspace, acceptedHandoff, o.agent, maxPageSize)
 	if err != nil {
 		return nil, err
 	}
+	if hasPolicy && len(policy.Senders) == 0 {
+		return inbox, nil
+	}
+	for _, recipient := range []string{o.agent, "any"} {
+		query := selectRecordDocuments + ` AND lane = 'waiting_handoff' AND recipient = ? AND available_until > ?`
+		args := []any{o.workspace, recipient, o.now.UnixMilli()}
+		if recipient != o.agent {
+			query += ` AND sender <> ?`
+			args = append(args, o.agent)
+		}
+		if hasPolicy {
+			query += ` AND sender IN (?` + strings.Repeat(", ?", len(policy.Senders)-1) + `)`
+			for _, sender := range policy.Senders {
+				args = append(args, sender)
+			}
+		}
+		waiting, err := o.selectRecords(query+recordOrder, append(args, maxPageSize)...)
+		if err != nil {
+			return nil, err
+		}
+		inbox = append(inbox, waiting...)
+		if o.agent == "any" {
+			break
+		}
+	}
+	slices.SortFunc(inbox, func(left, right Record) int {
+		if order := cmp.Compare(right.SourceSeq, left.SourceSeq); order != 0 {
+			return order
+		}
+		return strings.Compare(left.ID, right.ID)
+	})
+	return inbox[:min(len(inbox), maxPageSize)], nil
+}
+
+func (o operation) selectRecords(query string, args ...any) ([]Record, error) {
+	rows, err := o.query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return readRecords(rows)
+}
+
+func readRecords(rows *sql.Rows) ([]Record, error) {
+	result := make([]Record, 0)
 	defer rows.Close()
 	for rows.Next() {
 		record, err := scanRecord(rows)
 		if err != nil {
 			return nil, err
 		}
-		if keep(record) {
-			result = append(result, record)
-			if len(result) == limit {
-				break
-			}
-		}
+		result = append(result, record)
 	}
 	return result, rows.Err()
 }

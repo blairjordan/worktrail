@@ -96,7 +96,6 @@ var migrations = []string{
 		workspace TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, seq BIGINT NOT NULL, document TEXT NOT NULL,
 		PRIMARY KEY (workspace, kind, id)
 	)`,
-	`CREATE INDEX IF NOT EXISTS qw_state_record_order ON qw_state_record (workspace, kind, seq)`,
 	`CREATE TABLE IF NOT EXISTS qw_state_cursor (
 		workspace TEXT NOT NULL, agent TEXT NOT NULL, last_seen BIGINT NOT NULL, last_ack BIGINT NOT NULL, last_brief BIGINT NOT NULL,
 		PRIMARY KEY (workspace, agent)
