@@ -7,7 +7,9 @@ from pathlib import Path
 import secrets
 import selectors
 import subprocess
+import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -87,6 +89,50 @@ def exercise_board(page, writer):
     assert any(event["id"] == live["id"] for event in brief["events"])
 
 
+def personal_call(token, tool, arguments):
+    return post("/v1/tools/" + tool, {"workspace": "personal", "arguments": arguments}, token=token)
+
+
+def record_recovery(path, writer, reader):
+    # Store bearer material in the test client's private volume, outside the backup.
+    marker = "Recovery marker " + secrets.token_hex(16)
+    event = personal_call(writer, "note", {"body_md": marker})
+    original = personal_call(writer, "brief", {})
+    unread = personal_call(reader, "brief", {})
+    assert original["agent"] != unread["agent"]
+    assert original["watermark"] == event["seq"] == unread["watermark"]
+    personal_call(writer, "ack", {"seq": event["seq"]})
+    fixture = {"origin": ORIGIN, "writer": writer, "reader": reader, "acked_by": original["agent"],
+               "unread_by": unread["agent"], "reader_cursor": unread["last_ack_seq"], "event": event}
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as output:
+        json.dump(fixture, output)
+
+
+def verify_recovery(path):
+    fixture = json.loads(Path(path).read_text())
+    assert fixture["origin"] == ORIGIN
+    # Recreating the backend can briefly return 502 while Caddy reconnects.
+    deadline = time.monotonic() + 45
+    while True:
+        try:
+            with urllib.request.urlopen(ORIGIN + "/healthz", timeout=3) as response:
+                if response.read().strip() == b"ok":
+                    break
+        except (urllib.error.URLError, TimeoutError):
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Restored Worktrail failed its HTTPS health check")
+        time.sleep(1)
+    acked = personal_call(fixture["writer"], "brief", {})
+    unread = personal_call(fixture["reader"], "brief", {})
+    event = fixture["event"]
+    assert acked["agent"] == fixture["acked_by"] and unread["agent"] == fixture["unread_by"]
+    assert acked["last_ack_seq"] == event["seq"] and acked["events"] == []
+    assert unread["last_ack_seq"] == fixture["reader_cursor"] < event["seq"]
+    assert any(item == event for item in unread["events"])
+    print("Restored both original grants, the committed canary, and each agent's acknowledgement cursor.")
+
+
 def exercise(page, setup):
     cdp = page.context.new_cdp_session(page)
     cdp.send("WebAuthn.enable")
@@ -153,9 +199,14 @@ def exercise(page, setup):
     post("/v1/tools/brief", {"workspace": "personal", "arguments": {}}, token=token, status=401)
 
     exercise_board(page, writer)
+    if path := os.environ.get("WORKTRAIL_TEST_RECOVERY"):
+        record_recovery(path, writer, acquire(page, client, "recovery reader"))
 
 
 def main():
+    if sys.argv[1:] == ["--verify-recovery"]:
+        verify_recovery(os.environ["WORKTRAIL_TEST_RECOVERY"])
+        return
     if os.environ.get("WORKTRAIL_TEST_ORIGIN"):
         setup = Path("/fixture/setup").read_text().strip()
         assert setup.startswith(ORIGIN + "/"), "bootstrap URL must use the advertised origin"

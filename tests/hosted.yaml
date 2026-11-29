@@ -13,9 +13,12 @@ services:
       dockerfile: tests/Dockerfile
     shm_size: 1gb
     volumes:
-      - ${WORKTRAIL_TEST_DIR:?}:/fixture:ro
+      - ${WORKTRAIL_TEST_DIR:?}/setup:/fixture/setup:ro
+      - ${WORKTRAIL_TEST_DIR:?}/root.crt:/fixture/root.crt:ro
+      - recovery_client:/recovery
     environment:
       WORKTRAIL_TEST_ORIGIN: https://trail.example.test
+      WORKTRAIL_TEST_RECOVERY: /recovery/grants.json
       SSL_CERT_FILE: /fixture/root.crt
     command:
       - sh
@@ -30,3 +33,5 @@ services:
 networks:
   default:
     internal: true
+volumes:
+  recovery_client:
