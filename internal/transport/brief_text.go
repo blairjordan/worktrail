@@ -27,13 +27,16 @@ func briefText(b state.Brief) string {
 			}
 			line := fmt.Sprintf("%s %q @%d, title by %q: %q\n", record.Kind, record.ID, record.SourceSeq, author, previewExcerpt(record.Title))
 			if record.Kind == "handoff" && record.ContextMD != "" {
-				line += fmt.Sprintf("  From %q to %q: %q\n", record.FromAgent, record.ToAgent, previewExcerpt(record.ContextMD))
+				line += fmt.Sprintf("  Handoff context from %q to %q: %q\n", record.FromAgent, record.ToAgent, previewExcerpt(record.ContextMD))
 			}
 			if text.Len()+len(line) <= previewBytes {
 				text.WriteString(line)
 			}
 			break
 		}
+	}
+	if len(b.Events) > 0 {
+		text.WriteString("Unread activity in sequence order:\n")
 	}
 	appendEventPreviews(&text, b.Events)
 	if b.LatestSeq != 0 {
