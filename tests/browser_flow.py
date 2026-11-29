@@ -41,13 +41,13 @@ def post(path, body, *, token=None, form=False, headers=None, status=200):
         return json.load(response)
 
 
-def acquire(page, client, agent):
+def acquire(page, client, agent, scope="state:read state:write"):
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     expected_state = secrets.token_urlsafe(20)
     fields = dict(response_type="code", client_id=client, redirect_uri=CALLBACK,
                   resource=RESOURCE, code_challenge=challenge, code_challenge_method="S256",
-                  state=expected_state, scope="state:read state:write")
+                  state=expected_state, scope=scope)
     page.goto(ORIGIN + "/authorize?" + urllib.parse.urlencode(fields))
     page.get_by_label("Agent name").fill(agent)
     page.get_by_label("personal", exact=True).check()
@@ -67,6 +67,39 @@ def exercise_board(page, writer):
     page.get_by_label("Agent name").fill("Browser board")
     page.get_by_label("personal", exact=True).check()
     page.get_by_role("button", name="Approve").click()
+    page.get_by_text("Connect another client", exact=True).click()
+    expect(page.get_by_label("Workspace MCP URL")).to_have_value(RESOURCE + "?workspace=personal")
+    prompt = page.get_by_label("Starter prompt", exact=True).input_value()
+    assert RESOURCE + "?workspace=personal" in prompt and "Read its brief" in prompt
+    assert writer not in prompt
+    local_warning = page.get_by_text("This address points to this machine.", exact=False)
+    if urllib.parse.urlsplit(ORIGIN).hostname in ("localhost", "127.0.0.1", "::1"):
+        expect(local_warning).to_be_visible()
+    else:
+        expect(local_warning).to_be_hidden()
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=ORIGIN)
+    page.get_by_role("button", name="Copy starter prompt").click()
+    expect(page.get_by_text("Copied.", exact=True)).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()") == prompt
+    guide = page.get_by_role("link", name="Setup for Grokbot, Codex Desktop and ChatGPT Desktop")
+    expect(guide).to_have_attribute("href", "/guide/agents?workspace=personal")
+    page.get_by_role("button", name="Handoffs", exact=True).click()
+    title = "Resume the migration on the next machine"
+    context = "Completed the schema review. Verify the migration against a restored fixture."
+    page.get_by_label("Handoff title").fill(title)
+    page.get_by_label("Handoff context").fill(context)
+    page.get_by_role("button", name="Post shared handoff").click()
+    expect(page.get_by_text("Shared handoff posted.", exact=True)).to_be_visible()
+    expect(page.get_by_role("region", name="Handoffs", exact=True).get_by_text(title, exact=True)).to_be_visible()
+    other = personal_call(writer, "brief", {"limit": 30, "token_budget": 6000})
+    assert any(item["title"] == title and item["to_agent"] == "any" for item in other["handoffs"])
+    page.get_by_text("Copy context to a client without Worktrail", exact=True).click()
+    preview = page.get_by_label("Workspace handoff excerpt").input_value()
+    assert title in preview and context in preview and "personal" in preview
+    assert len(preview) <= 4800 and writer not in preview
+    page.get_by_role("button", name="Copy handoff excerpt").click()
+    expect(page.locator("#excerpt-status")).to_have_text("Copied.")
+    assert page.evaluate("navigator.clipboard.readText()") == preview
     page.get_by_role("button", name="Activity", exact=True).click()
     activity = page.get_by_role("region", name="Activity", exact=True)
 
