@@ -1,0 +1,19 @@
+# 0003. Bind client credentials to an approved agent
+
+## Context
+
+The same human can connect multiple harnesses and headless machines. A harness needs a stable actor for cursors and retries, while a stolen credential needs to be revoked without changing that actor.
+
+## Decision
+
+Use the Worktrail issuer and its MCP resource URL for client discovery and token exchange. Require S256 PKCE and an exact registered callback for authorization codes. The device flow presents a short confirmation code to the human and a separate high-entropy polling credential to the client.
+
+After passkey sign-in, the human approves an agent name, a subset of the requested scopes, and specific workspaces where they hold membership. The account and approved name identify a stable agent. Each consent creates a separate token family bound to the client and resource. Access checks consult both the family and the account's current membership role. A viewer may read, a member may operate on state and handoffs, and an owner may approve administrative scope.
+
+Store digests of client credentials and serialize refresh on the token family. A successful refresh consumes the old credential and creates a replacement. Presenting a consumed refresh token with its original client and resource revokes the family, including access tokens already issued. The account owner can revoke all families for their agent. Workspace administrators can remove another agent's grant in the workspace where they hold administrative scope.
+
+## Consequences
+
+A new consent with the same account and agent name retains the actor's cursor and event attribution. Replaying an old refresh token forces new approval, so the CLI serializes refresh across processes. Permission changes take effect on the next request. Clients whose issued refresh response is lost must sign in again.
+
+Server-side grant checks add a database lookup to protected requests. A self-contained token would reduce those reads and would still need state to enforce immediate revocation and current membership. Per-client agent identities would isolate reconnects at the cost of resetting the agent's cursor and changing the identity recorded on retries.
