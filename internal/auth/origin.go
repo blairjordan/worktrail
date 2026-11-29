@@ -78,8 +78,18 @@ func defaultPort(scheme string) string {
 // MatchesHost accepts the configured public authority, including its explicit
 // default port. The origin stays fixed even if a proxy supplies other headers.
 func MatchesHost(origin *url.URL, host string) bool {
-	return strings.EqualFold(origin.Host, host) ||
-		(origin.Port() == "" && strings.EqualFold(origin.Host+":"+defaultPort(origin.Scheme), host))
+	if !redirectHost.MatchString(host) {
+		return false
+	}
+	if strings.EqualFold(origin.Host, host) {
+		return true
+	}
+	u, err := url.Parse(origin.Scheme + "://" + host)
+	if err != nil {
+		return false
+	}
+	canonical, ok := canonicalAuthority(u)
+	return ok && canonical == origin.Host
 }
 
 func (s *Server) matchesResource(raw string) bool {
