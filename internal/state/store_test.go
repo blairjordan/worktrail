@@ -19,7 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func newSQLite(t *testing.T) (*Store, func() *Store) {
+func newSQLite(t testing.TB) (*Store, func() *Store) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "state.sqlite")
 	open := func() *Store {
@@ -34,7 +34,7 @@ func newSQLite(t *testing.T) (*Store, func() *Store) {
 	return open(), open
 }
 
-func openTestStore(t *testing.T, dialect, dsn string) *Store {
+func openTestStore(t testing.TB, dialect, dsn string) *Store {
 	t.Helper()
 	db, err := sql.Open(dialect, dsn)
 	if err != nil {
@@ -48,7 +48,7 @@ func openTestStore(t *testing.T, dialect, dsn string) *Store {
 	return store
 }
 
-func call(t *testing.T, s *Store, workspace, agent, tool string, args map[string]any) any {
+func call(t testing.TB, s *Store, workspace, agent, tool string, args map[string]any) any {
 	t.Helper()
 	result, err := s.Call(context.Background(), workspace, agent, tool, args)
 	if err != nil {
