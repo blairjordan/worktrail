@@ -108,6 +108,21 @@ def exercise(page, setup):
     post("/v1/tools/brief", {"workspace": "personal", "arguments": {}}, token=reader, status=401)
     assert call(writer, "brief", {})["agent"] != shared["data"]["agent"]
 
+    page.get_by_label("Agent name", exact=True).fill("CI reader")
+    page.get_by_label("Workspace", exact=True).select_option("personal")
+    page.get_by_role("button", name="Create token", exact=True).click()
+    token = page.locator("#api-token").inner_text()
+    assert token.startswith("cmn_a_")
+    assert call(token, "brief", {})["workspace"] == "personal"
+    post("/v1/tools/note", {
+        "workspace": "personal", "arguments": {"body_md": "A reader cannot write."},
+    }, token=token, status=403)
+    page.get_by_role("link", name="Manage agents").click()
+    assert page.locator("#api-token").count() == 0
+    ci_row = page.get_by_role("listitem").filter(has=page.get_by_text("CI reader", exact=True))
+    ci_row.get_by_role("button", name="Revoke").click()
+    post("/v1/tools/brief", {"workspace": "personal", "arguments": {}}, token=token, status=401)
+
 
 def main():
     with tempfile.TemporaryDirectory() as data:
