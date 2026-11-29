@@ -55,7 +55,7 @@ func (s *Server) deviceAuthorization(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, "server_error")
 		return
 	}
-	if f.Get("resource") != s.resource {
+	if !s.matchesResource(f.Get("resource")) {
 		oauthError(w, "invalid_target")
 		return
 	}

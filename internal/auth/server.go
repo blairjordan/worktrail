@@ -34,9 +34,10 @@ const (
 )
 
 var (
-	ErrUnauthorized = errors.New("valid bearer token required")
-	ErrForbidden    = errors.New("grant does not authorize this action")
-	supportedScopes = []string{"state:read", "state:write", "handoff:send", "handoff:receive", "admin"}
+	ErrUnauthorized      = errors.New("valid bearer token required")
+	ErrForbidden         = errors.New("grant does not authorize this action")
+	ErrInsufficientScope = fmt.Errorf("%w: insufficient scope", ErrForbidden)
+	supportedScopes      = []string{"state:read", "state:write", "handoff:send", "handoff:receive", "admin"}
 )
 
 type humanIdentity interface {
@@ -116,17 +117,14 @@ CREATE INDEX IF NOT EXISTS qw_oauth_tokens_family ON qw_oauth_tokens (family);
 `
 
 func New(db *sql.DB, dialect, issuer string) (*Server, error) {
-	u, err := url.Parse(issuer)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
-		(u.Path != "" && u.Path != "/") || u.RawPath != "" ||
-		(u.Scheme != "https" && !(u.Scheme == "http" && localHost(u.Hostname()))) {
-		return nil, errors.New("OAuth issuer must be an HTTPS origin or a local HTTP development origin")
+	origin, err := PublicOrigin(issuer)
+	if err != nil {
+		return nil, err
 	}
 	if db == nil || (dialect != "sqlite" && dialect != "postgres") {
 		return nil, errors.New("OAuth requires a SQLite or Postgres database")
 	}
-	s := &Server{db: db, postgres: dialect == "postgres", issuer: strings.TrimSuffix(issuer, "/"), now: time.Now, rate: make(map[string]window)}
+	s := &Server{db: db, postgres: dialect == "postgres", issuer: origin.String(), now: time.Now, rate: make(map[string]window)}
 	s.resource = s.issuer + "/mcp"
 	for _, statement := range strings.Split(schema, ";") {
 		if strings.TrimSpace(statement) == "" {

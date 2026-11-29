@@ -56,7 +56,7 @@ func (s *Server) access(r *http.Request, workspace, scope string) (accessGrant, 
 		return g, err
 	}
 	var lastUsed int64
-	var live, allowed bool
+	var live, allowed, upgradeable bool
 	var matched accessGrant
 	for rows.Next() {
 		var rowWorkspace string
@@ -69,11 +69,15 @@ func (s *Server) access(r *http.Request, workspace, scope string) (accessGrant, 
 			anyScope = anyScope || roleAllows(g.Role, capability)
 		}
 		live = live || anyScope
-		if anyScope && (workspace == "" || rowWorkspace == workspace) && roleAllows(g.Role, scope) &&
-			(scope == "" || hasScope(g.Scopes, scope)) {
-			allowed = true
-			matched = g
+		if !anyScope || (workspace != "" && rowWorkspace != workspace) || !roleAllows(g.Role, scope) {
+			continue
 		}
+		if scope != "" && !hasScope(g.Scopes, scope) {
+			upgradeable = true
+			continue
+		}
+		allowed = true
+		matched = g
 	}
 	rowErr := rows.Err()
 	closeErr := rows.Close()
@@ -84,6 +88,9 @@ func (s *Server) access(r *http.Request, workspace, scope string) (accessGrant, 
 		return accessGrant{}, ErrUnauthorized
 	}
 	if !allowed {
+		if upgradeable {
+			return accessGrant{}, ErrInsufficientScope
+		}
 		return accessGrant{}, ErrForbidden
 	}
 	if lastUsed <= now-60 {

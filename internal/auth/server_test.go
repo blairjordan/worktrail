@@ -453,3 +453,118 @@ func TestCreateScopedAPIToken(t *testing.T) {
 		t.Fatal("API token remained usable at its deadline")
 	}
 }
+
+func TestNativeLoopbackAuthorizationBindsTheEphemeralRedirect(t *testing.T) {
+	f := newFixture(t)
+	const registered = "http://127.0.0.1:8765/callback?mode=oauth"
+	const callback = "http://127.0.0.1:8766/callback?mode=oauth"
+	body, err := json.Marshal(clientMetadata{
+		Name: "Native application", Redirects: []string{registered}, Application: "native",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration := f.request(http.MethodPost, "/register", string(body), "application/json")
+	checkStatus(t, registration, http.StatusCreated)
+	client := decode[clientMetadata](t, registration)
+	verifier := strings.Repeat("z", 43)
+	query := url.Values{
+		"client_id": {client.ID}, "resource": {f.server.resource}, "response_type": {"code"},
+		"code_challenge": {challengeFor(verifier)}, "code_challenge_method": {"S256"},
+		"redirect_uri": {callback}, "scope": {"state:read"},
+	}
+	for _, outsideRegistration := range []string{
+		"https://127.0.0.1:8766/callback?mode=oauth", "http://127.0.0.2:8766/callback?mode=oauth",
+		"http://localhost:8766/callback?mode=oauth", "http://127.0.0.1:8766/other?mode=oauth",
+		"http://127.0.0.1:8766/callback?mode=another", "http://127.0.0.1:8766/%63allback?mode=oauth",
+	} {
+		query.Set("redirect_uri", outsideRegistration)
+		response := f.request(http.MethodGet, "/authorize?"+query.Encode(), "", "")
+		checkFailure(t, response, "invalid_request")
+		if response.Header().Get("Location") != "" {
+			t.Fatal("disallowed callback was followed")
+		}
+	}
+	query.Set("redirect_uri", callback)
+	consent := f.request(http.MethodGet, "/authorize?"+query.Encode(), "", "")
+	checkStatus(t, consent, http.StatusOK)
+	match := regexp.MustCompile(`name="request" value="([^"]+)"`).FindStringSubmatch(consent.Body.String())
+	if len(match) != 2 {
+		t.Fatal("missing consent request")
+	}
+	approved := f.post("/authorize", url.Values{
+		"request": {match[1]}, "csrf": {"test-csrf"}, "action": {"approve"},
+		"agent_name": {"Native"}, "scope": {"state:read"}, "workspace": {"personal"},
+	})
+	checkStatus(t, approved, http.StatusSeeOther)
+	location, err := url.Parse(approved.Header().Get("Location"))
+	if err != nil || location.Host != "127.0.0.1:8766" || location.Path != "/callback" || location.Query().Get("mode") != "oauth" {
+		t.Fatal("callback did not preserve the authorized dynamic URI")
+	}
+	exchange := url.Values{
+		"grant_type": {"authorization_code"}, "code": {location.Query().Get("code")}, "code_verifier": {verifier},
+		"client_id": {client.ID}, "redirect_uri": {registered}, "resource": {f.server.resource},
+	}
+	checkFailure(t, f.post("/token", exchange), "invalid_grant")
+	exchange.Set("redirect_uri", callback)
+	checkStatus(t, f.post("/token", exchange), http.StatusOK)
+}
+
+func TestNativeLoopbackRedirectMatching(t *testing.T) {
+	for _, tc := range []struct {
+		application, registered, requested string
+		want                               bool
+	}{
+		{"native", "http://[::1]/cb", "http://[::1]:8200/cb", true},
+		{"native", "http://127.0.0.1/cb", "http://127.0.0.1:8200/cb", true},
+		{"native", "http://localhost/cb", "http://localhost:8200/cb", false},
+		{"native", "http://[0:0:0:0:0:0:0:1]/cb", "http://[::1]:8200/cb", false},
+		{"native", "https://127.0.0.1/cb", "https://127.0.0.1:8200/cb", false},
+		{"native", "http://127.0.0.1/cb", "http://127.0.0.1:0/cb", false},
+		{"web", "http://127.0.0.1/cb", "http://127.0.0.1:8200/cb", false},
+		{"", "http://127.0.0.1/cb", "http://127.0.0.1:8200/cb", false},
+	} {
+		c := clientMetadata{Application: tc.application, Redirects: []string{tc.registered}}
+		if got := c.matchesRedirect(tc.requested); got != tc.want {
+			t.Errorf("%q callback %q to %q accepted = %v, want %v", tc.application, tc.registered, tc.requested, got, tc.want)
+		}
+	}
+}
+
+func TestCanonicalPublicOriginAndResource(t *testing.T) {
+	for input, want := range map[string]string{
+		"HTTPS://Worktrail.Example:443/": "https://worktrail.example",
+		"http://LOCALHOST:80":            "http://localhost",
+		"https://Worktrail.Example:8443": "https://worktrail.example:8443",
+	} {
+		origin, err := PublicOrigin(input)
+		if err != nil || origin.String() != want {
+			t.Errorf("origin of %q = %v, %v, want %q", input, origin, err, want)
+		}
+	}
+	for _, input := range []string{
+		"", "https:worktrail.example", "https://user@worktrail.example", "https://worktrail.example?",
+		"https://worktrail.example#", "https://worktrail.example/mcp", "https://worktrail.example/%2f",
+		"https://worktrail.example:65536", "https://worktrail.example:", "https://[worktrail.example]",
+		"http://worktrail.example", "https://worktrail.example.",
+	} {
+		if _, err := PublicOrigin(input); err == nil {
+			t.Errorf("unexpectedly accepted public origin %q", input)
+		}
+	}
+	s := Server{issuer: "https://worktrail.example"}
+	for _, input := range []string{"https://worktrail.example/mcp", "HTTPS://Worktrail.Example:443/mcp"} {
+		if !s.matchesResource(input) {
+			t.Errorf("unexpectedly rejected equivalent audience %q", input)
+		}
+	}
+	for _, input := range []string{
+		"https://another.example/mcp", "http://worktrail.example/mcp",
+		"https://worktrail.example:8443/mcp", "https://worktrail.example/mcp/",
+		"https://worktrail.example/%6dcp", "https://worktrail.example/mcp?", "https://worktrail.example/mcp#",
+	} {
+		if s.matchesResource(input) {
+			t.Errorf("unexpectedly accepted different audience %q", input)
+		}
+	}
+}

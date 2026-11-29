@@ -42,7 +42,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, "unsupported_grant_type")
 		return
 	}
-	if f.Get("resource") != s.resource {
+	if !s.matchesResource(f.Get("resource")) {
 		oauthError(w, "invalid_target")
 		return
 	}

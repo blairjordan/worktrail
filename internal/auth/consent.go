@@ -138,10 +138,10 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	a := authorization{
 		User: p.ID, Client: q.Get("client_id"), Redirect: q.Get("redirect_uri"),
-		Resource: q.Get("resource"), Challenge: q.Get("code_challenge"), State: q.Get("state"),
+		Resource: s.resource, Challenge: q.Get("code_challenge"), State: q.Get("state"),
 	}
 	client, err := s.client(r.Context(), a.Client, remoteIP(r.RemoteAddr), true)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !slices.Contains(client.Redirects, a.Redirect)) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !client.matchesRedirect(a.Redirect)) {
 		oauthError(w, "invalid_request")
 		return
 	}
@@ -159,7 +159,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		code = "unsupported_response_type"
 	case !client.grants("authorization_code"):
 		code = "unauthorized_client"
-	case a.Resource != s.resource:
+	case !s.matchesResource(q.Get("resource")):
 		code = "invalid_target"
 	case q.Get("code_challenge_method") != "S256" || !validChallenge(a.Challenge):
 		code = "invalid_request"

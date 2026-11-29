@@ -91,7 +91,7 @@ var redirectHost = regexp.MustCompile(`^[a-zA-Z0-9.:[\]-]+$`)
 func validRedirect(raw string, native bool) bool {
 	u, err := url.Parse(raw)
 	if err != nil || len(raw) > 2048 || u.Hostname() == "" || u.User != nil ||
-		u.Fragment != "" || u.Opaque != "" || !redirectHost.MatchString(u.Host) || strings.ContainsAny(raw, "\\#\r\n\t") {
+		u.Fragment != "" || u.Opaque != "" || strings.HasSuffix(u.Host, ":") || !redirectHost.MatchString(u.Host) || strings.ContainsAny(raw, "\\#\r\n\t") {
 		return false
 	}
 	if _, err := url.ParseQuery(u.RawQuery); err != nil {
@@ -106,6 +106,44 @@ func validRedirect(raw string, native bool) bool {
 		return localHost(u.Hostname())
 	}
 	return u.Scheme == "https" && (!native || localHost(u.Hostname()))
+}
+
+func (c clientMetadata) matchesRedirect(raw string) bool {
+	if slices.Contains(c.Redirects, raw) {
+		return true
+	}
+	if c.Application != "native" {
+		return false
+	}
+	candidate := nativeLoopbackKey(raw)
+	if candidate == "" {
+		return false
+	}
+	for _, registered := range c.Redirects {
+		if nativeLoopbackKey(registered) == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+// A native app may select its loopback port when it launches. Ignore only the
+// port and retain the registered URI's literal scheme, IP, path and query.
+func nativeLoopbackKey(raw string) string {
+	if !validRedirect(raw, true) {
+		return ""
+	}
+	u, _ := url.Parse(raw)
+	ip, err := netip.ParseAddr(u.Hostname())
+	if err != nil || !ip.Unmap().IsLoopback() || u.Scheme != "http" {
+		return ""
+	}
+	scheme, rest, _ := strings.Cut(raw, "://")
+	host := u.Host
+	if port := u.Port(); port != "" {
+		host = strings.TrimSuffix(host, ":"+port)
+	}
+	return scheme + "://" + host + strings.TrimPrefix(rest, u.Host)
 }
 
 func (s *Server) registerClient(w http.ResponseWriter, r *http.Request) {
