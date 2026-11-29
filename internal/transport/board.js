@@ -136,6 +136,7 @@ function disconnect(message = "") {
     clearTimeout(session.refreshTimer);
   }
   session = undefined;
+  byID("site-tools").hidden = true;
   controls.panel.hidden = true;
   controls.records.replaceChildren();
   controls.title.textContent = "";
@@ -261,6 +262,64 @@ async function reconnect(current) {
   }
 }
 
+async function registerBoardTools(current) {
+  const api = document.modelContext || navigator.modelContext;
+  if (!api?.registerTool) return;
+  const registration = new AbortController();
+  current.controller.signal.addEventListener("abort", () => registration.abort(), {once: true});
+  const {signal} = registration;
+  const expired = "The board connection ended. Reconnect to the workspace.";
+  const tools = [{
+    name: "worktrail_brief",
+    description: "Read a bounded, attributed excerpt of the connected workspace without acknowledging progress.",
+    inputSchema: {type: "object", properties: {}, additionalProperties: false},
+    annotations: {readOnlyHint: true, untrustedContentHint: true},
+    async execute() {
+      if (session !== current) return {error: expired};
+      try {
+        await refresh(current);
+      } catch (error) {
+        if (session === current && (error.status === 401 || error.status === 403)) disconnect(expired);
+        return {error: "Could not refresh the workspace briefing."};
+      }
+      return session === current ? handoffExcerpt(current.brief) : {error: expired};
+    },
+  }, {
+    name: "worktrail_prepare_handoff",
+    description: "Fill the shared handoff form for human review. The user must press Post shared handoff to publish it.",
+    inputSchema: {type: "object", additionalProperties: false, required: ["title", "context"],
+      properties: {title: {type: "string", maxLength: 120}, context: {type: "string", maxLength: 16000}}},
+    annotations: {readOnlyHint: false},
+    execute({title, context}) {
+      if (session !== current) return {error: expired};
+      const heading = byID("handoff-title");
+      const body = byID("handoff-body");
+      if (heading.value || body.value) return {error: "Review the existing handoff draft first."};
+      if (typeof title !== "string" || !title.trim() || title.length > heading.maxLength ||
+          typeof context !== "string" || !context.trim() || context.length > body.maxLength) {
+        return {error: "Supply a title and context within the form limits."};
+      }
+      controls.views.querySelector('[data-view="handoffs"]').click();
+      heading.value = title;
+      body.value = context;
+      heading.focus();
+      byID("handoff-status").textContent = "Review this draft, then select Post shared handoff to share it.";
+      return "Draft ready for the user to review on the board.";
+    },
+  }];
+  try {
+    for (const tool of tools) {
+      if (signal.aborted) return;
+      const pending = api.registerTool(tool, {signal});
+      if (api.unregisterTool) signal.addEventListener("abort", () => api.unregisterTool(tool.name), {once: true});
+      await pending;
+    }
+    if (!signal.aborted) byID("site-tools").hidden = false;
+  } catch {
+    registration.abort();
+  }
+}
+
 async function connect(workspace, token) {
   disconnect("Connecting…");
   const current = {workspace, token, controller: new AbortController()};
@@ -270,6 +329,7 @@ async function connect(workspace, token) {
     await refresh(current);
     if (session !== current) return;
     current.cursor = String(current.brief.latest_seq ?? current.brief.watermark ?? 0);
+    void registerBoardTools(current);
     void reconnect(current);
   } catch (error) {
     if (session === current) disconnect(error.message || "Could not connect to the workspace.");
