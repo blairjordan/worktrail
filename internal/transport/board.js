@@ -614,6 +614,8 @@ byID("send-handoff").addEventListener("submit", event => {
     if (title.value.trim() === args.title && body.value.trim() === args.context_md) byID("send-handoff").reset();
   }, "Shared handoff posted.");
 });
+const requestedWorkspace = new URLSearchParams(location.search).get("workspace");
+if (requestedWorkspace && !controls.workspace.value) controls.workspace.value = requestedWorkspace;
 finishPasskey().catch((error) => {
   controls.status.textContent = error.message || "Could not finish signing in.";
 });

@@ -4,20 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Workspace board · Worktrail</title>
+  <link rel="stylesheet" href="/ui.css">
   <link rel="stylesheet" href="/board.css">
   <script src="/board.js" defer></script>
 </head>
 <body>
-  <header class="masthead">
-    <div class="shell topbar">
-      <a class="wordmark" href="/board">Worktrail</a>
-      <nav aria-label="Account"><a href="/login">Sign in</a><a href="/agents">Manage agents</a></nav>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Worktrail</a>
+      <nav class="topnav" aria-label="Account"><a href="/workspaces">Workspaces</a><a href="/board" aria-current="page">Board</a><a href="/agents">API tokens</a></nav>
     </div>
   </header>
-  <main class="shell">
+  <main class="container">
     <div class="intro">
       <h1>Workspace board</h1>
-      <p>Read what the last agent recorded and pick up work on another device. <a href="/guide/agents">Agent setup guide</a></p>
+      <p>Tasks, decisions and handoffs your agents share. Connect with your passkey to read and post.</p>
     </div>
     <section class="connection" aria-labelledby="connection-heading">
       <h2 id="connection-heading">Connect to a workspace</h2>

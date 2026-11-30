@@ -239,6 +239,17 @@ def verify_recovery(path):
     print("Restored both original grants, the committed canary, and each agent's acknowledgement cursor.")
 
 
+def dashboard(page):
+    page.goto(ORIGIN + "/w/personal")
+    expect(page.get_by_role("heading", name="personal", exact=True)).to_be_visible()
+    border = page.evaluate("getComputedStyle(document.querySelector('.card')).borderTopStyle")
+    assert border == "solid", "the shared stylesheet did not load under the page's CSP"
+    expect(page.get_by_role("link", name=re.compile("laptop"))).to_be_visible()
+    page.get_by_role("link", name="Add agent").first.click()
+    page.get_by_role("link", name=re.compile("^Claude Code")).click()
+    expect(page.locator("#code-0")).to_contain_text("claude mcp add --transport http --scope user worktrail")
+
+
 def exercise(page, setup):
     cdp = page.context.new_cdp_session(page)
     cdp.send("WebAuthn.enable")
@@ -258,6 +269,7 @@ def exercise(page, setup):
     client = post("/register", {"client_name": "Integration test", "redirect_uris": [CALLBACK],
                   "token_endpoint_auth_method": "none"}, status=201)["client_id"]
     writer = acquire(page, client, "laptop", "state:read state:write handoff:send")
+    dashboard(page)
     reader = acquire(page, client, "workstation", "state:read handoff:receive")
 
     def call(token, name, args):

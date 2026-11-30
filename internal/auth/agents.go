@@ -4,11 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"html/template"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/blairjordan/worktrail/internal/ui"
 )
 
 type accessGrant struct {
@@ -228,37 +229,39 @@ func (s *Server) createWorkspace(ctx context.Context, user, workspace string) (b
 	return true, tx.Commit()
 }
 
-var agentsTemplate = template.Must(template.New("agents").Parse(`<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agents · Worktrail</title>
-<main><header><h1>Agents</h1><p><a href="/board">Board</a> · <a href="/account">Account</a></p></header>
-<ul>{{range .Agents}}<li><strong>{{.Name}}</strong> · {{if .Active}}Active{{else}}Inactive{{end}}
-{{if .LastUsed}}<br>Last used {{.LastUsed.UTC.Format "2006-01-02 15:04 UTC"}}{{if .LastIP}} from {{.LastIP}}{{end}}{{end}}
-{{if .Active}}<form method="post" action="/agents">
+var agentsTemplate = ui.Page("agents", dashNav+`
+{{define "title"}}Agents and API tokens{{end}}
+{{define "layout"}}medium{{end}}
+{{define "content"}}
+<div class="page-header"><div><h1>Agents and API tokens</h1><p>Every agent you've approved, across all your workspaces. To add one, open a <a href="/workspaces">workspace</a>.</p></div></div>
+<section class="card" aria-labelledby="all-agents">
+<div class="card-header pb-4"><h2 id="all-agents">Your agents</h2></div>
+<div class="card-divider"></div>
+<ul class="list">{{range .Agents}}<li class="list-item">
+<span class="row"><span class="avatar" aria-hidden="true">{{initial .Name}}</span><span><span class="title">{{.Name}}</span><br><span class="meta">{{if .LastUsed}}Active {{ago .LastUsed}}{{if .LastIP}} from {{.LastIP}}{{end}}{{else}}Not used yet{{end}}</span></span></span>
+<span class="actions">{{if .Active}}<span class="badge badge-success">Connected</span><form method="post" action="/agents">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input type="hidden" name="agent_id" value="{{.ID}}"><button name="action" value="revoke">Revoke</button>
-</form>{{end}}</li>{{else}}<li>No agents have been authorized.</li>{{end}}</ul>
-<h2>Workspaces</h2><ul>{{range .Memberships}}<li>{{.Workspace}} · {{.Role}}</li>{{end}}</ul>
-{{if .Owner}}<form method="post" action="/agents">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>Workspace name <input name="workspace" maxlength="64" pattern="[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?" required></label>
-<button name="action" value="workspace">Create workspace</button></form>{{end}}
+<input type="hidden" name="agent_id" value="{{.ID}}"><button name="action" value="revoke" class="btn-destructive-outline btn-sm">Revoke</button>
+</form>{{else}}<span class="badge badge-outline">Disconnected</span>{{end}}</span></li>{{else}}<li class="empty">No agents have been authorized.</li>{{end}}</ul>
+</section>
 {{if .Memberships}}
-<h2>Create an API token</h2>
-<p>API tokens expire after seven days. Choose one workspace and the permissions your client needs.</p>
+<section class="card mt-6" id="api-token-form" aria-labelledby="token-heading">
+<div class="card-header"><h2 id="token-heading">Create an API token</h2><p>For CI jobs and scripts. API tokens expire after seven days. Choose one workspace and only the permissions the job needs.</p></div>
+<div class="card-content">
 <form method="post" action="/agents">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<p><label>Agent name <input name="agent_name" maxlength="100" required></label></p>
-<p><label for="api-token-workspace">Workspace</label>
+<div class="field"><label for="api-token-agent">Agent name</label><input id="api-token-agent" name="agent_name" maxlength="100" placeholder="nightly-ci" required></div>
+<div class="field"><label for="api-token-workspace">Workspace</label>
 <select id="api-token-workspace" name="workspace" required>
 {{range .Memberships}}<option value="{{.Workspace}}">{{.Workspace}} ({{.Role}})</option>{{end}}
-</select></p>
+</select></div>
 <fieldset><legend>Permissions</legend>
-{{range .TokenScopes}}<label><input type="checkbox" name="scope" value="{{.Name}}" {{if .Selected}}checked{{end}}> {{.Name}}</label><br>{{end}}
+{{range .TokenScopes}}<label class="check"><input type="checkbox" name="scope" value="{{.Name}}" {{if .Selected}}checked{{end}}> {{.Name}}</label>{{end}}
 </fieldset>
-<p><button name="action" value="create_token">Create token</button></p>
-</form>{{end}}
-</main></html>`))
+<button name="action" value="create_token" class="mt-6">Create token</button>
+</form>
+</div></section>{{end}}
+{{end}}`)
 
 func (s *Server) agentPage(w http.ResponseWriter, r *http.Request) {
 	securePage(w)
@@ -323,7 +326,7 @@ func (s *Server) agentPage(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, "server_error")
 		return
 	}
-	_ = agentsTemplate.Execute(w, struct {
+	_ = agentsTemplate.ExecuteTemplate(w, "page", struct {
 		CSRF        string
 		Owner       bool
 		Agents      []Agent

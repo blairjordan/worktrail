@@ -10,9 +10,9 @@ import (
 var guideWorkspace = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$")
 
 var agentGuidePage = template.Must(template.New("guide").Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect an agent · Worktrail</title><link rel="stylesheet" href="/board.css"></head>
-<body><header class="masthead"><div class="shell topbar"><a class="wordmark" href="/board">Worktrail</a></div></header>
-<main class="shell"><div class="intro"><h1>Pick up on another device</h1>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect an agent · Worktrail</title><link rel="stylesheet" href="/ui.css"><link rel="stylesheet" href="/board.css"></head>
+<body><header class="topbar"><div class="container topbar-inner"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Worktrail</a><nav class="topnav" aria-label="Main"><a href="/workspaces">Workspaces</a><a href="/board">Board</a></nav></div></header>
+<main class="container medium"><div class="intro"><h1>Pick up on another device</h1>
 <p>Use the same Worktrail server and workspace on each device. Each client gets its own authorization. Shared handoffs carry the next step. Push any code the other machine needs.</p></div>
 <section class="connection"><h2>1. Connect the client once</h2>
 {{if .Workspace}}<p>Workspace <strong>{{.Workspace}}</strong></p>{{else}}<p>Open the <a href="/board">board</a>, connect to your workspace and expand <strong>Connect another client</strong> for its exact URL.</p>{{end}}

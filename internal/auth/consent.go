@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"html/template"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/blairjordan/worktrail/internal/identity"
+	"github.com/blairjordan/worktrail/internal/ui"
 )
 
 type authorization struct {
@@ -34,25 +34,32 @@ type choice struct {
 	Selected bool
 }
 
-var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Authorize a client · Worktrail</title>
-<main><h1>Authorize a client</h1>
-<p>Client <strong>{{.Client}}</strong>{{if .Source}} · {{.Source}}{{end}}</p>
-{{if .DeviceCode}}<p>Confirm your device displays <strong>{{.DeviceCode}}</strong> before approving.</p>{{end}}
+var consentTemplate = ui.Page("consent", `
+{{define "title"}}Connect {{.Client}}{{end}}
+{{define "layout"}}narrow{{end}}
+{{define "content"}}
+<div class="card">
+<div class="card-header"><h1>Connect {{.Client}}</h1>
+<p>{{if .Source}}{{.Source}}. {{end}}This client is asking to work in your Worktrail workspace as an agent.</p></div>
+<div class="card-content">
+{{if .DeviceCode}}<div class="alert mb-3">Check that your device shows <strong class="mono">{{.DeviceCode}}</strong> before you approve.</div>{{end}}
 <form method="post" action="{{.Action}}">
 <input type="hidden" name="request" value="{{.Request}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<p><label>Agent name <input name="agent_name" maxlength="100" value="{{.Agent}}" required></label></p>
+<div class="field"><label for="agent-name">Agent name</label>
+<input id="agent-name" name="agent_name" maxlength="100" value="{{.Agent}}" placeholder="laptop-claude-code" aria-describedby="agent-hint" required>
+<span class="hint" id="agent-hint">Name it after the machine and client so you can tell agents apart. Reusing a name continues that agent.</span></div>
 <fieldset><legend>Workspaces</legend>
-{{range .Workspaces}}<label><input type="checkbox" name="workspace" value="{{.Name}}" {{if .Selected}}checked{{end}}> {{.Name}}</label><br>{{else}}<p>No workspace memberships are available.</p>{{end}}
+{{range .Workspaces}}<label class="check"><input type="checkbox" name="workspace" value="{{.Name}}" {{if .Selected}}checked{{end}}> {{.Name}}</label>{{else}}<p class="muted">No workspace memberships are available.</p>{{end}}
 </fieldset>
 <fieldset><legend>Permissions</legend>
-{{range .Scopes}}<label><input type="checkbox" name="scope" value="{{.Name}}" {{if .Selected}}checked{{end}}> {{.Name}}</label><br>{{end}}
+{{range .Scopes}}<label class="check"><input type="checkbox" name="scope" value="{{.Name}}" {{if .Selected}}checked{{end}}> {{.Name}}</label>{{end}}
 </fieldset>
-<p>{{if .Workspaces}}<button name="action" value="approve">Approve</button>{{end}}
-<button name="action" value="deny" formnovalidate>Deny</button></p>
-</form></main></html>`))
+<div class="actions mt-6">{{if .Workspaces}}<button name="action" value="approve" class="btn-lg grow">Approve</button>{{end}}
+<button name="action" value="deny" class="btn-outline btn-lg" formnovalidate>Deny</button></div>
+</form>
+</div></div>
+{{end}}`)
 
 // returnTemplate hands the browser back to the client after a consent decision.
 // A 303 from the form POST would make browsers apply form-action to every hop of
@@ -60,15 +67,19 @@ var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype htm
 // silently drop the navigation. A meta refresh and a link are ordinary
 // navigations, so they are not limited by form-action, and the person sees the
 // outcome instead of an unchanged form they may submit again.
-var returnTemplate = template.Must(template.New("return").Parse(`<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-{{if .URL}}<meta http-equiv="refresh" content="0;url={{.URL}}">{{end}}
-<title>{{.Title}} · Worktrail</title>
-<main><h1>{{.Title}}</h1>
-<p>{{.Message}}</p>
-{{if .URL}}<p><a id="return" href="{{.URL}}">Continue to {{.Host}}</a></p>
-<p>You can close this tab once {{.Host}} has opened.</p>{{end}}
-</main></html>`))
+var returnTemplate = ui.Page("return", `
+{{define "head"}}{{if .URL}}<meta http-equiv="refresh" content="0;url={{.URL}}">{{end}}{{end}}
+{{define "title"}}{{.Title}}{{end}}
+{{define "layout"}}narrow{{end}}
+{{define "content"}}
+<div class="card">
+<div class="card-header"><h1>{{.Title}}</h1><p>{{.Message}}</p></div>
+{{if .URL}}<div class="card-content">
+<p><a id="return" href="{{.URL}}" class="btn btn-block">Continue to {{.Host}}</a></p>
+<p class="small muted mt-2">You can close this tab once {{.Host}} has opened.</p>
+</div>{{else}}<div class="card-content"><a class="btn btn-outline" href="/">Go to your workspace</a></div>{{end}}
+</div>
+{{end}}`)
 
 type returnPage struct {
 	Title, Message, URL, Host string
@@ -76,10 +87,11 @@ type returnPage struct {
 
 func renderReturn(w http.ResponseWriter, status int, page returnPage) {
 	w.WriteHeader(status)
-	_ = returnTemplate.Execute(w, page)
+	_ = returnTemplate.ExecuteTemplate(w, "page", page)
 }
 
-const browserCSP = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+// Pages load only the shared stylesheet and script from this origin.
+const browserCSP = "default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 
 func securePage(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -242,7 +254,7 @@ func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, p identit
 		}
 		page.Scopes = append(page.Scopes, choice{Name: scope, Selected: scope != "admin"})
 	}
-	_ = consentTemplate.Execute(w, page)
+	_ = consentTemplate.ExecuteTemplate(w, "page", page)
 }
 
 // callback redirects a GET /authorize request that fails validation. No form

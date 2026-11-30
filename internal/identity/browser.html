@@ -3,64 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}}</title>
-<style>
-:root {
-	color-scheme: light;
-	font: 1rem/1.55 system-ui, sans-serif;
-	background: #f7f7f1;
-	color: #202920;
-}
-* { box-sizing: border-box; }
-body { margin: 0; padding: clamp(1rem, 6vw, 5rem) 1.25rem; }
-main { max-width: 32rem; margin: auto; }
-nav { display: flex; gap: 1rem; margin-bottom: 2.5rem; }
-h1 { font-size: clamp(1.7rem, 5vw, 2.65rem); line-height: 1.13; }
-h2 { font-size: 1.2rem; }
-a { color: #235044; }
-button, input { font: inherit; }
-button { cursor: pointer; border-radius: .4rem; padding: .6rem .95rem; background: #235044; color: #fff; border: 1px solid #235044; }
-button:disabled { opacity: .65; cursor: default; }
-input { width: 100%; padding: .55rem; border: 1px solid #757e75; border-radius: .4rem; background: #fff; color: inherit; }
-label { display: block; margin: 1rem 0; }
-section { border-top: 1px solid #b6bfb2; margin-top: 2rem; padding-top: 1rem; }
-[hidden] { display: none; }
-[role="alert"] { color: #962d2d; }
-</style>
+<title>{{.Title}} · Worktrail</title>
+<link rel="stylesheet" href="/ui.css">
 {{if .Mode}}<script src="/identity/passkey.js" defer></script>{{end}}
 </head>
 <body>
-<main>
-{{if .CSRF}}<nav aria-label="Account navigation"><a href="/">Workspace</a><a href="/agents">Agents</a></nav>{{end}}
-<h1>{{.Title}}</h1>
-{{if .Description}}<p>{{.Description}}</p>{{end}}
+<header class="topbar"><div class="container topbar-inner">
+<a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Worktrail</a>
+{{if .CSRF}}<nav class="topnav" aria-label="Account navigation"><a href="/workspaces">Workspaces</a><a href="/agents">API tokens</a><a href="/account" aria-current="page">Account</a></nav>{{end}}
+</div></header>
+<main class="container narrow">
+<div class="card">
+<div class="card-header"><h1>{{.Title}}</h1>{{if .Description}}<p>{{.Description}}</p>{{end}}</div>
+<div class="card-content">
 {{if .Mode}}
 <form id="passkey" method="post" data-mode="{{.Mode}}" data-return-to="{{.ReturnTo}}">
-{{if ne .Mode "login"}}<label id="code-label">One-time code<input id="code" autocomplete="off" spellcheck="false" maxlength="43" required></label>{{end}}
-<button type="submit">{{.Action}}</button>
+{{if ne .Mode "login"}}<div class="field"><label id="code-label" for="code">One-time code</label><input id="code" class="mono" autocomplete="off" spellcheck="false" maxlength="43" required></div>{{end}}
+<button type="submit" class="btn-block btn-lg mt-6">{{.Action}}</button>
 <p id="error" role="alert"></p>
 </form>
-<noscript><p>Enable JavaScript in your browser to use a passkey.</p></noscript>
+<noscript><p class="muted">Enable JavaScript in your browser to use a passkey.</p></noscript>
 {{else}}
+<div class="actions">
+<a class="btn" href="/">Go to your workspace</a>
 <form method="post" action="/logout">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<button type="submit">Sign out</button>
+<button type="submit" class="btn-outline">Sign out</button>
 </form>
+</div>
+{{end}}
+</div>
+</div>
 {{if .CanInvite}}
-<section aria-labelledby="invite-title">
-<h2 id="invite-title">Invite a workspace member</h2>
-<p>Create team workspaces on the <a href="/agents">Agents page</a>.</p>
+<section class="card mt-6" aria-labelledby="invite-title">
+<div class="card-header"><h2 id="invite-title">Invite a workspace member</h2><p>Invitations work for team workspaces you own. Create one on the <a href="/workspaces">Workspaces page</a>.</p></div>
+<div class="card-content">
 {{if .Failure}}<p role="alert">{{.Failure}}</p>{{end}}
-{{if .InviteLink}}<label>Invitation link<input readonly value="{{.InviteLink}}"></label><p>Share the link privately. It expires after 24 hours and can be used once.</p>{{end}}
-<form method="post" action="/account/invite">
+{{if .InviteLink}}<div class="field"><label for="invite-link">Invitation link</label><div class="code"><pre id="invite-link">{{.InviteLink}}</pre><button type="button" class="btn-outline btn-sm" data-copy="invite-link">Copy</button></div><span class="hint">Share it privately. It expires after 24 hours and works once.</span></div>{{end}}
+<form method="post" action="/account/invite" class="mt-6">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>Display name<input name="name" maxlength="128" required></label>
-<label>Workspace ID<input name="workspace" maxlength="128" required></label>
-<button type="submit">Create invitation</button>
+<div class="field"><label for="invite-name">Display name</label><input id="invite-name" name="name" maxlength="128" required></div>
+<div class="field"><label for="invite-workspace">Workspace ID</label><input id="invite-workspace" name="workspace" maxlength="128" required></div>
+<button type="submit" class="mt-6">Create invitation</button>
 </form>
+</div>
 </section>
 {{end}}
-{{end}}
 </main>
+{{if not .Mode}}<script src="/ui.js" defer></script>{{end}}
 </body>
 </html>

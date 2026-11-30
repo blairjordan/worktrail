@@ -5,11 +5,12 @@ import (
 	"database/sql"
 	"encoding/base32"
 	"errors"
-	"html/template"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/blairjordan/worktrail/internal/ui"
 )
 
 const userCodeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -102,15 +103,19 @@ func (s *Server) deviceAuthorization(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-var browserDeviceTemplate = template.Must(template.New("device").Parse(`<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Connect a device · Worktrail</title>
-<main><h1>Connect a device</h1><p>Enter the code displayed on your device.</p>
+var browserDeviceTemplate = ui.Page("device", `
+{{define "title"}}Connect a device{{end}}
+{{define "layout"}}narrow{{end}}
+{{define "content"}}
+<div class="card">
+<div class="card-header"><h1>Connect a device</h1><p>Enter the code your device shows.</p></div>
+<div class="card-content">
 <form method="post" action="/device">
 <input type="hidden" name="csrf" value="{{.}}">
-<label>Device code <input type="text" name="user_code" maxlength="9" autocomplete="off" required></label>
-<button name="action" value="lookup">Continue</button></form>
-</main></html>`))
+<div class="field"><label for="user-code">Device code</label><input id="user-code" class="mono" type="text" name="user_code" maxlength="9" autocomplete="off" placeholder="ABCD-EFGH" required></div>
+<button name="action" value="lookup" class="btn-block mt-6">Continue</button></form>
+</div></div>
+{{end}}`)
 
 func (s *Server) devicePage(w http.ResponseWriter, r *http.Request) {
 	securePage(w)
@@ -120,7 +125,7 @@ func (s *Server) devicePage(w http.ResponseWriter, r *http.Request) {
 	}
 	code := r.URL.Query().Get("user_code")
 	if code == "" {
-		_ = browserDeviceTemplate.Execute(w, p.CSRF)
+		_ = browserDeviceTemplate.ExecuteTemplate(w, "page", p.CSRF)
 		return
 	}
 	s.deviceLookup(w, r, code)

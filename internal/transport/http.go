@@ -58,7 +58,6 @@ func register(mux *http.ServeMux, store commandStore, identity authenticator, is
 		mux.HandleFunc("GET /v1/agents", s.protectOrigin(s.listAgents(agents)))
 		mux.HandleFunc("DELETE /v1/agents/{agent_id}", s.protectOrigin(s.revokeAgent(agents)))
 	}
-	mux.HandleFunc("GET /{$}", s.board)
 	mux.HandleFunc("GET /board", s.board)
 	mux.HandleFunc("GET /guide/agents", s.agentGuide)
 	mux.HandleFunc("GET /board.js", s.boardScript)

@@ -166,6 +166,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /revoke", s.revokeToken)
 	mux.HandleFunc("GET /agents", s.agentPage)
 	mux.HandleFunc("POST /agents", s.agentPage)
+	s.registerDashboard(mux)
 }
 
 func (s *Server) resourceMetadata(w http.ResponseWriter, _ *http.Request) {

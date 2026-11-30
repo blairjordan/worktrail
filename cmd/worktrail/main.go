@@ -24,6 +24,7 @@ import (
 	"github.com/blairjordan/worktrail/internal/identity"
 	"github.com/blairjordan/worktrail/internal/state"
 	"github.com/blairjordan/worktrail/internal/transport"
+	"github.com/blairjordan/worktrail/internal/ui"
 )
 
 func main() {
@@ -125,6 +126,7 @@ func newServerHandler(ctx context.Context, db *sql.DB, dialect string, origin *u
 	mux := http.NewServeMux()
 	people.Register(mux)
 	grants.Register(mux)
+	ui.Register(mux)
 	transport.Register(mux, store, grants, origin.String())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := db.PingContext(r.Context()); err != nil {
