@@ -35,7 +35,7 @@ type command struct {
 	event      bool
 }
 
-var noteCommand = command{options: []option{{"body", "body_md", ""}}, positional: "body_md", required: []string{"body_md"}, event: true}
+var noteCommand = command{options: []option{{"body", "body_md", ""}, {"headline", "headline", ""}}, positional: "body_md", required: []string{"body_md"}, event: true}
 
 var commands = map[string]command{
 	"brief":           {options: []option{{"limit", "limit", "int"}, {"token-budget", "token_budget", "int"}}},

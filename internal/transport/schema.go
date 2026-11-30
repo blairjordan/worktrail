@@ -29,6 +29,8 @@ var refs = map[string]any{
 	"description": "References relevant to this record.",
 }
 var limit = field("integer", "Maximum items to return.")
+var headline = map[string]any{"type": "string", "maxLength": 40,
+	"description": "Label for this update in five words or fewer, verb first, such as \"Fixing auth token expiry\". At most 40 characters on one line."}
 
 var toolSpecs = map[string]toolSpec{
 	"brief": {"Start with the default compact brief. Resume the relevant handoff. Use event_detail for details by seq. Acknowledge only progress you read.", true,
@@ -36,9 +38,9 @@ var toolSpecs = map[string]toolSpec{
 	"ack": {"Acknowledge the progress sequence through which you have read.", false,
 		map[string]any{"seq": field("integer", "Contiguous progress watermark from a brief.")}, []string{"seq"}},
 	"report_progress": {"Share an attributed checkpoint while work is underway. Report meaningful findings, completed steps, blockers or changed plans as they happen. Include what comes next when known.", false,
-		map[string]any{"id": eventID, "body_md": field("string", "Concise progress update for teammates.")}, []string{"body_md"}},
+		map[string]any{"id": eventID, "body_md": field("string", "Concise progress update for teammates."), "headline": headline}, []string{"body_md"}},
 	"note": {"Append an attributed progress note to the workspace.", false,
-		map[string]any{"id": eventID, "body_md": field("string", "Progress summary chosen for sharing.")}, []string{"body_md"}},
+		map[string]any{"id": eventID, "body_md": field("string", "Progress summary chosen for sharing."), "headline": headline}, []string{"body_md"}},
 	"decide": {"Record a durable decision and optionally supersede an earlier decision.", false,
 		map[string]any{"id": eventID, "decision_id": field("string", "Decision ID."), "title": field("string", "Decision title."), "rationale": field("string", "Decision rationale."), "status": choice("Decision status, accepted by default.", "proposed", "accepted"), "supersedes": field("string", "ID of the earlier decision.")}, []string{"title", "rationale"}},
 	"decision": {"Read a decision by ID.", true,

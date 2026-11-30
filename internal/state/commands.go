@@ -13,6 +13,9 @@ func (o operation) prepare(tool string, event *Event) error {
 	switch tool {
 	case "note", "message":
 		event.Kind, event.SubjectID, event.BodyMD = tool, event.ID, str(o.args, "body_md")
+		if headline := strings.TrimSpace(str(o.args, "headline")); headline != "" {
+			event.Data["headline"] = headline
+		}
 	case "decide":
 		return o.prepareDecision(event)
 	case "task_claim", "task_update":

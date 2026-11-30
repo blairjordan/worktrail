@@ -13,6 +13,9 @@ import (
 
 const maxCommandBytes = 64 << 10
 
+// A headline is a label for glanceable displays, so it stays on one short line.
+const maxHeadlineRunes = 40
+
 type argument struct {
 	name     string
 	typeName string
@@ -27,7 +30,7 @@ var arguments = map[string][]argument{
 	"search":          {{"query", "text", true}, {"limit", "int", false}, {"after", "int", false}},
 	"decision":        {{"decision_id", "id", true}},
 	"inbox":           {},
-	"note":            {{"body_md", "text", true}},
+	"note":            {{"body_md", "text", true}, {"headline", "headline", false}},
 	"message":         {{"body_md", "text", true}},
 	"decide":          {{"decision_id", "id", false}, {"title", "text", true}, {"rationale", "text", true}, {"supersedes", "id", false}, {"status", "id", false}},
 	"task_claim":      {{"task_id", "id", true}, {"version", "int", true}, {"lease_seconds", "int", false}},
@@ -96,6 +99,9 @@ func validArg(field argument, value any) bool {
 		default:
 			return (!field.required || strings.TrimSpace(text) != "") && (field.name != "title" || len(text) <= 512)
 		}
+	case "headline":
+		text, ok := value.(string)
+		return ok && validHeadline(text)
 	case "json":
 		switch value.(type) {
 		case map[string]any, []any, []string:
@@ -114,6 +120,13 @@ func validArg(field argument, value any) bool {
 		return true
 	}
 	return false
+}
+
+func validHeadline(value string) bool {
+	if strings.TrimSpace(value) == "" || !utf8.ValidString(value) || utf8.RuneCountInString(value) > maxHeadlineRunes {
+		return false
+	}
+	return !strings.ContainsFunc(value, unicode.IsControl)
 }
 
 func validIdentifier(value string) bool {
