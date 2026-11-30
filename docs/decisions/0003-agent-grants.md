@@ -12,6 +12,8 @@ After passkey sign-in, the human approves an agent name, a subset of the request
 
 Store digests of client credentials and serialize refresh on the token family. A successful refresh consumes the old credential and creates a replacement. Presenting a consumed refresh token with its original client and resource revokes the family, including access tokens already issued. The account owner can revoke all families for their agent. Workspace administrators can remove another agent's grant in the workspace where they hold administrative scope.
 
+Access tokens last 12 hours, the same as a browser session, and never outlive their family. Refresh tokens and their family last 30 days. A client that cannot refresh, such as the board, keeps working for a full browser session. Because each request checks the family and current membership, a longer access lifetime does not delay revocation.
+
 For automation, a signed-in account can create a bearer token for an agent it owns in one workspace it can access. The token uses the same live membership and agent revocation checks. The account selects ordinary scopes, and Worktrail displays the token only on creation. The credential and its family expire after seven days.
 
 ## Consequences

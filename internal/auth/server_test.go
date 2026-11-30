@@ -224,7 +224,7 @@ func TestAuthorizationCodeAndGrantBinding(t *testing.T) {
 	response := f.post("/token", exchange)
 	checkStatus(t, response, http.StatusOK)
 	tokens := decode[tokenResponse](t, response)
-	if tokens.ExpiresIn != 3600 || tokens.Scope != "state:read" || tokens.AgentName != "Desktop" ||
+	if tokens.ExpiresIn != int64(accessTTL/time.Second) || tokens.Scope != "state:read" || tokens.AgentName != "Desktop" ||
 		len(tokens.Workspaces) != 1 || tokens.Workspaces[0] != "personal" || tokens.RefreshToken == "" {
 		t.Fatal("incorrect token binding")
 	}

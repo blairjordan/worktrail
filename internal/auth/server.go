@@ -23,9 +23,11 @@ import (
 )
 
 const (
-	deviceGrant  = "urn:ietf:params:oauth:grant-type:device_code"
-	cliClient    = "worktrail-cli"
-	accessTTL    = time.Hour
+	deviceGrant = "urn:ietf:params:oauth:grant-type:device_code"
+	cliClient   = "worktrail-cli"
+	// Access tokens last as long as a browser session so an open board stays
+	// connected. Every request still checks the grant, so revocation is immediate.
+	accessTTL    = 12 * time.Hour
 	refreshTTL   = 30 * 24 * time.Hour
 	deviceTTL    = 10 * time.Minute
 	consentTTL   = 10 * time.Minute
