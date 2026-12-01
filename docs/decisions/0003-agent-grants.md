@@ -18,6 +18,6 @@ For automation, a signed-in account can create a bearer token for an agent it ow
 
 ## Consequences
 
-A new consent with the same account and agent name retains the actor's cursor and event attribution. Replaying an old refresh token forces new approval, so the CLI serializes refresh across processes. Permission changes take effect on the next request. Clients whose issued refresh response is lost must sign in again.
+A new consent with the same account and agent name retains the actor's cursor and event attribution. When that consent first issues tokens, it revokes the agent's other OAuth grants whose workspaces it covers, so reconnecting a client leaves one live grant. Approval alone revokes nothing, a refresh is not a new sign-in, and API tokens stay independent. Replaying an old refresh token forces new approval, so the CLI serializes refresh across processes. Permission changes take effect on the next request. Clients whose issued refresh response is lost must sign in again.
 
 Server-side grant checks add a database lookup to protected requests. A self-contained token would reduce those reads and would still need state to enforce immediate revocation and current membership. Per-client agent identities would isolate reconnects at the cost of resetting the agent's cursor and changing the identity recorded on retries.

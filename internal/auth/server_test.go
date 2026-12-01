@@ -251,6 +251,11 @@ func TestAuthorizationCodeAndGrantBinding(t *testing.T) {
 
 func (f *fixture) approveDevice(name string) (tokenResponse, url.Values) {
 	f.t.Helper()
+	return f.approveDeviceIn(name, "personal")
+}
+
+func (f *fixture) approveDeviceIn(name string, workspaces ...string) (tokenResponse, url.Values) {
+	f.t.Helper()
 	request := url.Values{
 		"client_id": {cliClient}, "resource": {f.server.resource},
 		"scope": {"state:read state:write"}, "workspace": {"personal"}, "agent_name": {name},
@@ -276,7 +281,7 @@ func (f *fixture) approveDevice(name string) (tokenResponse, url.Values) {
 	checkStatus(f.t, f.request(http.MethodGet, device.Verification, "", ""), http.StatusOK)
 	checkStatus(f.t, f.post("/device", url.Values{
 		"request": {device.User}, "csrf": {"test-csrf"}, "action": {"approve"},
-		"agent_name": {name}, "scope": {"state:read", "state:write"}, "workspace": {"personal"},
+		"agent_name": {name}, "scope": {"state:read", "state:write"}, "workspace": workspaces,
 	}), http.StatusOK)
 	f.now = f.now.Add(10 * time.Second)
 	issued := f.post("/token", poll)
@@ -319,6 +324,41 @@ func TestDeviceRefreshReplayAndWorkspaceRole(t *testing.T) {
 	}), http.StatusSeeOther)
 	if _, err := f.authenticate(reauthorized.AccessToken, "personal", "state:read"); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("browser agent revocation did not take effect")
+	}
+}
+
+func TestSigningInAgainReplacesEarlierSignIns(t *testing.T) {
+	f := newFixture(t)
+	first, refresh := f.approveDevice("Laptop")
+	wider, _ := f.approveDeviceIn("Laptop", "personal", "other")
+	desktop, _ := f.approveDevice("Desktop")
+	page := f.post("/agents", url.Values{
+		"csrf": {"test-csrf"}, "action": {"create_token"}, "agent_name": {"Laptop"},
+		"workspace": {"personal"}, "scope": {"state:read"},
+	})
+	checkStatus(t, page, http.StatusOK)
+	apiToken := regexp.MustCompile(`id="api-token">(cmn_a_[A-Za-z0-9_-]+)</code>`).FindStringSubmatch(page.Body.String())
+	if len(apiToken) != 2 {
+		t.Fatal("API token missing")
+	}
+	if _, err := f.authenticate(first.AccessToken, "personal", "state:read"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("the earlier sign-in survived signing in again: %v", err)
+	}
+	refresh.Set("refresh_token", first.RefreshToken)
+	checkFailure(t, f.post("/token", refresh), "invalid_grant")
+
+	// A sign-in for personal alone must not retire one that also covers other.
+	latest, _ := f.approveDevice("Laptop")
+	for name, token := range map[string]string{
+		"wider sign-in": wider.AccessToken, "latest sign-in": latest.AccessToken,
+		"other agent": desktop.AccessToken, "API token": apiToken[1],
+	} {
+		if _, err := f.authenticate(token, "personal", "state:read"); err != nil {
+			t.Errorf("%s stopped working: %v", name, err)
+		}
+	}
+	if latest.AgentID != first.AgentID || desktop.AgentID == first.AgentID {
+		t.Fatal("agent identities changed")
 	}
 }
 

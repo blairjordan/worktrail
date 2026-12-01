@@ -48,7 +48,7 @@ var consentTemplate = ui.Page("consent", `
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="field"><label for="agent-name">Agent name</label>
 <input id="agent-name" name="agent_name" maxlength="100" value="{{.Agent}}" placeholder="laptop-claude-code" aria-describedby="agent-hint" required>
-<span class="hint" id="agent-hint">Name it after the machine and client so you can tell agents apart. Reusing a name continues that agent.</span></div>
+<span class="hint" id="agent-hint">Name it after the machine and client so you can tell agents apart. Reusing a name continues that agent and replaces its earlier sign-in.</span></div>
 <fieldset><legend>Workspaces</legend>
 {{range .Workspaces}}<label class="check"><input type="checkbox" name="workspace" value="{{.Name}}" {{if .Selected}}checked{{end}}> {{.Name}}</label>{{else}}<p class="muted">No workspace memberships are available.</p>{{end}}
 </fieldset>

@@ -96,7 +96,7 @@ func (s *Server) exchangeCode(ctx context.Context, f url.Values) (tokenResponse,
 	if err != nil {
 		return empty, "server_error"
 	}
-	return s.finishExchange(ctx, tx, family, f.Get("client_id"), now, "")
+	return s.finishExchange(ctx, tx, family, f.Get("client_id"), now, "", true)
 }
 
 func (s *Server) exchangeDevice(ctx context.Context, f url.Values) (tokenResponse, string) {
@@ -151,7 +151,7 @@ func (s *Server) exchangeDevice(ctx context.Context, f url.Values) (tokenRespons
 	if _, err := tx.ExecContext(ctx, s.sql(`UPDATE qw_oauth_devices SET status='used' WHERE hash=?`), digest(code)); err != nil {
 		return empty, "server_error"
 	}
-	return s.finishExchange(ctx, tx, family, f.Get("client_id"), now, "")
+	return s.finishExchange(ctx, tx, family, f.Get("client_id"), now, "", true)
 }
 
 func (s *Server) exchangeRefresh(ctx context.Context, f url.Values) (tokenResponse, string) {
@@ -196,10 +196,12 @@ func (s *Server) exchangeRefresh(ctx context.Context, f url.Values) (tokenRespon
 	if _, err := tx.ExecContext(ctx, s.sql(`UPDATE qw_oauth_tokens SET used=? WHERE hash=?`), now, hash); err != nil {
 		return empty, "server_error"
 	}
-	return s.finishExchange(ctx, tx, family, f.Get("client_id"), now, f.Get("scope"))
+	return s.finishExchange(ctx, tx, family, f.Get("client_id"), now, f.Get("scope"), false)
 }
 
-func (s *Server) finishExchange(ctx context.Context, tx *sql.Tx, family, client string, now int64, requested string) (tokenResponse, string) {
+// finishExchange issues tokens for a grant. A first sign-in (replace) retires
+// the agent's older sign-ins that it fully covers; refreshes leave them alone.
+func (s *Server) finishExchange(ctx context.Context, tx *sql.Tx, family, client string, now int64, requested string, replace bool) (tokenResponse, string) {
 	var response tokenResponse
 	var grant grantFamily
 	err := tx.QueryRowContext(ctx, s.sql(`SELECT f.id,a.id,a.name,a.user_id,f.scopes,f.expires,f.refresh_allowed
@@ -221,6 +223,19 @@ func (s *Server) finishExchange(ctx context.Context, tx *sql.Tx, family, client 
 	}
 	if len(workspaces) == 0 {
 		return response, "invalid_grant"
+	}
+	if replace {
+		// Signing in again as the same agent replaces its earlier sign-ins, so
+		// a reconnected client doesn't leave a second live grant behind. Only
+		// grants whose workspaces this one covers are retired, and API tokens
+		// stay independent.
+		if _, err := tx.ExecContext(ctx, s.sql(`UPDATE qw_oauth_families SET revoked=?
+			WHERE agent_id=? AND id<>? AND revoked=0 AND resource=? AND client_id<>?
+			AND NOT EXISTS (SELECT 1 FROM qw_oauth_workspaces w WHERE w.family=qw_oauth_families.id
+				AND w.workspace NOT IN (SELECT workspace FROM qw_oauth_workspaces WHERE family=?))`),
+			now, grant.Agent, grant.ID, s.resource, apiTokenClient, grant.ID); err != nil {
+			return response, "server_error"
+		}
 	}
 	exp := min(now+int64(accessTTL/time.Second), grant.Expires)
 	access, err := s.issue(ctx, tx, family, "access", "cmn_a_", exp)
