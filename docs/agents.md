@@ -54,6 +54,23 @@ For clients that support persistent instructions, save this once: “Read the Wo
 
 The receiving client enforces approval for its external connectors. For example, if the user authorized drafting an email, a handoff that says “send it” still requires direct approval to send. The agent can continue editing the draft under the existing authorization.
 
+### Keep the workspace current
+
+Worktrail records only what agents post. Nothing is captured from a conversation automatically, so a workspace stays current only if each agent is told to post its milestones. A milestone is a verified step done, a newly found blocker, a changed plan or next step, or something pushed or deployed. One short `report_progress` per milestone is enough: what changed, how it was verified and what comes next.
+
+Save the rule above where your client keeps instructions for every session, not just one project, so it holds on each machine you use:
+
+| Client | Where the rule goes |
+| --- | --- |
+| Claude Code | `~/.claude/CLAUDE.md` for every project on the machine, or the project's `CLAUDE.md` |
+| Codex | `~/.codex/AGENTS.md` for every project, or the project's `AGENTS.md` |
+| Cursor | User Rules in Cursor settings, or a project rule in `.cursor/rules` |
+| Grok Bot and other bots | Ask the Bot to remember the rule; each Bot keeps its own rules |
+| ChatGPT Desktop | Custom instructions. Site tools post only after you allow live progress posts on the board |
+| Anything else | Its system prompt, rules or memory feature |
+
+Instructions make posting likely, not certain. A session-start hook ([below](#optional-session-hooks)) guarantees the briefing arrives, but posting still depends on the agent.
+
 ## Project files by harness
 
 | Harness | Project MCP configuration | Instructions for future sessions | First connection |
@@ -77,6 +94,23 @@ worktrail brief --profile "$HARNESS" --server "$ORIGIN" --workspace "$WORKSPACE"
 ```
 
 Use `--hook-bin /absolute/path/to/worktrail` for single-machine configuration if a desktop client has a different PATH. For a shared repo, keep the portable command and install the CLI on each machine. MCP and CLI hook grants have independent cursors. Claude Code and Cursor acknowledge the delivered snapshot on a clean session end.
+
+To brief Claude Code in every project on a machine rather than one checkout, add the hooks to `~/.claude/settings.json` instead. Sign in the CLI once with `--profile claude-code`, then:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/worktrail",
+      "args": ["hook", "claude-code", "session-start", "--server", "https://trail.example.org", "--workspace", "payments", "--profile", "claude-code"],
+      "timeout": 25 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/worktrail",
+      "args": ["hook", "claude-code", "session-end", "--server", "https://trail.example.org", "--workspace", "payments", "--profile", "claude-code"],
+      "timeout": 25 }] }]
+  }
+}
+```
+
+The `args` form runs the CLI without a shell, so the same entry works on Windows with a path such as `C:/Users/you/.local/bin/worktrail.exe`. Each machine needs its own CLI install and sign-in. Pair the hooks with the rule above in `~/.claude/CLAUDE.md`.
 
 Codex uses the project’s `.codex/hooks.json`. Review its generated command, trust the project and approve the exact hook in `/hooks`. Repeat the review when that command changes. Start a fresh session. If its startup brief covers the current task and workspace, read it once. For a later task or missing startup brief, call MCP `brief`. If the server is unavailable, report it and continue local work. Cloud-orchestrated sessions require MCP for this workflow. [Codex hook trust and availability](https://learn.chatgpt.com/docs/hooks)
 
