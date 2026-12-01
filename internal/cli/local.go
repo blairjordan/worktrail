@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -58,6 +59,12 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	}
 	if err := os.Rename(f.Name(), path); err != nil {
 		return err
+	}
+	// Windows cannot flush a directory handle ("Access is denied"), and its
+	// rename is already durable once it returns. Elsewhere, sync the directory
+	// so the rename survives a crash.
+	if runtime.GOOS == "windows" {
+		return nil
 	}
 	directory, err := os.Open(dir)
 	if err != nil {
