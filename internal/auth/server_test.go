@@ -541,17 +541,29 @@ func TestNativeLoopbackRedirectMatching(t *testing.T) {
 	}{
 		{"native", "http://[::1]/cb", "http://[::1]:8200/cb", true},
 		{"native", "http://127.0.0.1/cb", "http://127.0.0.1:8200/cb", true},
-		{"native", "http://localhost/cb", "http://localhost:8200/cb", false},
+		{"native", "http://localhost/cb", "http://localhost:8200/cb", true},
+		{"native", "http://localhost/cb", "http://127.0.0.1:8200/cb", false},
+		{"native", "http://127.0.0.1/cb", "http://localhost:8200/cb", false},
+		{"native", "http://localhost/cb", "http://localhost.example:8200/cb", false},
 		{"native", "http://[0:0:0:0:0:0:0:1]/cb", "http://[::1]:8200/cb", false},
 		{"native", "https://127.0.0.1/cb", "https://127.0.0.1:8200/cb", false},
 		{"native", "http://127.0.0.1/cb", "http://127.0.0.1:0/cb", false},
 		{"web", "http://127.0.0.1/cb", "http://127.0.0.1:8200/cb", false},
-		{"", "http://127.0.0.1/cb", "http://127.0.0.1:8200/cb", false},
+		{"web", "http://localhost/cb", "http://localhost:8200/cb", false},
+		// A client that states no type and lists only loopback callbacks can
+		// only be a local application, as with Claude Code's metadata document.
+		{"", "http://127.0.0.1/cb", "http://127.0.0.1:8200/cb", true},
+		{"", "http://localhost/callback", "http://localhost:48621/callback", true},
+		{"", "http://127.0.0.1:8765/cb", "http://127.0.0.1:8200/cb", false},
 	} {
 		c := clientMetadata{Application: tc.application, Redirects: []string{tc.registered}}
 		if got := c.matchesRedirect(tc.requested); got != tc.want {
 			t.Errorf("%q callback %q to %q accepted = %v, want %v", tc.application, tc.registered, tc.requested, got, tc.want)
 		}
+	}
+	mixed := clientMetadata{Redirects: []string{"http://localhost/cb", "https://app.example/cb"}}
+	if mixed.matchesRedirect("http://localhost:8200/cb") {
+		t.Error("a client with a web callback varied its loopback port without declaring itself native")
 	}
 }
 

@@ -112,7 +112,7 @@ func (c clientMetadata) matchesRedirect(raw string) bool {
 	if slices.Contains(c.Redirects, raw) {
 		return true
 	}
-	if c.Application != "native" {
+	if !c.native() {
 		return false
 	}
 	candidate := nativeLoopbackKey(raw)
@@ -127,16 +127,42 @@ func (c clientMetadata) matchesRedirect(raw string) bool {
 	return false
 }
 
-// A native app may select its loopback port when it launches. Ignore only the
-// port and retain the registered URI's literal scheme, IP, path and query.
+// native reports whether the client may choose its loopback port. Clients that
+// declare no type and list only portless HTTP loopback callbacks can only run on
+// the user's device and leave the port open; client ID metadata documents such
+// as Claude Code's look like this. A client that names a port keeps it.
+func (c clientMetadata) native() bool {
+	if c.Application != "" {
+		return c.Application == "native"
+	}
+	if len(c.Redirects) == 0 {
+		return false
+	}
+	for _, registered := range c.Redirects {
+		u, err := url.Parse(registered)
+		if err != nil || u.Port() != "" || nativeLoopbackKey(registered) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// A native app may select its loopback port when it launches (RFC 8252 7.3).
+// Ignore only the port and retain the registered URI's literal scheme, host,
+// path and query, so localhost never stands in for 127.0.0.1 or the reverse.
 func nativeLoopbackKey(raw string) string {
 	if !validRedirect(raw, true) {
 		return ""
 	}
 	u, _ := url.Parse(raw)
-	ip, err := netip.ParseAddr(u.Hostname())
-	if err != nil || !ip.Unmap().IsLoopback() || u.Scheme != "http" {
+	if u.Scheme != "http" {
 		return ""
+	}
+	if u.Hostname() != "localhost" {
+		ip, err := netip.ParseAddr(u.Hostname())
+		if err != nil || !ip.Unmap().IsLoopback() {
+			return ""
+		}
 	}
 	scheme, rest, _ := strings.Cut(raw, "://")
 	host := u.Host
