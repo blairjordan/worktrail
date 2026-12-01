@@ -125,11 +125,26 @@ func (s *Server) ListAgents(r *http.Request, workspace string) ([]Agent, error) 
 		WHERE EXISTS (SELECT 1 FROM qw_oauth_families f JOIN qw_oauth_workspaces w ON w.family=f.id
 		              WHERE f.agent_id=a.id AND w.workspace=?)`
 	args := []any{workspace, s.now().Unix(), workspace}
-	if g.Role != "owner" || !hasScope(g.Scopes, "admin") {
+	admin := g.Role == "owner" && hasScope(g.Scopes, "admin")
+	// Whoever may read the workspace already sees every agent ID on its
+	// events, so it may also learn which name each ID stands for.
+	reader := roleAllows(g.Role, "state:read") && hasScope(g.Scopes, "state:read")
+	if !admin && !reader {
 		query += " AND a.id=?"
 		args = append(args, g.Agent)
 	}
-	return s.scanAgents(ctx, query+" ORDER BY a.name,a.id LIMIT 200", args, g.User)
+	agents, err := s.scanAgents(ctx, query+" ORDER BY a.name,a.id LIMIT 200", args, g.User)
+	if err != nil || admin {
+		return agents, err
+	}
+	// When and from where another agent last connected stays with its
+	// administrators.
+	for i := range agents {
+		if agents[i].ID != g.Agent {
+			agents[i].LastUsed, agents[i].LastIP = nil, ""
+		}
+	}
+	return agents, nil
 }
 
 func (s *Server) scanAgents(ctx context.Context, query string, args []any, user string) ([]Agent, error) {

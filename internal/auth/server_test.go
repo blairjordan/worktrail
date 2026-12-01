@@ -520,6 +520,66 @@ func TestCreateScopedAPIToken(t *testing.T) {
 	}
 }
 
+func TestWorkspaceReadersSeeAgentNames(t *testing.T) {
+	f := newFixture(t)
+	laptop, _ := f.approveDevice("Laptop")
+	token := func(name, workspace, scope string) string {
+		t.Helper()
+		page := f.post("/agents", url.Values{
+			"csrf": {"test-csrf"}, "action": {"create_token"}, "agent_name": {name},
+			"workspace": {workspace}, "scope": {scope},
+		})
+		checkStatus(t, page, http.StatusOK)
+		found := regexp.MustCompile(`id="api-token">(cmn_a_[A-Za-z0-9_-]+)</code>`).FindStringSubmatch(page.Body.String())
+		if len(found) != 2 {
+			t.Fatal("API token missing")
+		}
+		return found[1]
+	}
+	reader := token("Reader", "personal", "state:read")
+	courier := token("Courier", "personal", "handoff:receive")
+	token("Elsewhere", "other", "state:read")
+	list := func(bearer, workspace string) ([]Agent, error) {
+		r := httptest.NewRequest(http.MethodGet, "/v1/agents", nil)
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		r.RemoteAddr = "192.0.2.7:4000"
+		return f.server.ListAgents(r, workspace)
+	}
+	// Record a connection for each agent, so there is something to withhold.
+	f.now = f.now.Add(2 * time.Minute)
+	for _, bearer := range []string{laptop.AccessToken, reader, courier} {
+		if _, err := list(bearer, "personal"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	agents, err := list(reader, "personal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]Agent{}
+	for _, agent := range agents {
+		names[agent.Name] = agent
+	}
+	if len(agents) != 3 || names["Laptop"].ID != laptop.AgentID || !names["Laptop"].Active {
+		t.Fatalf("a reader did not see the workspace's agents: %+v", agents)
+	}
+	if names["Laptop"].LastUsed != nil || names["Laptop"].LastIP != "" || names["Courier"].LastIP != "" {
+		t.Fatal("a reader saw when or from where another agent connected")
+	}
+	if names["Reader"].LastUsed == nil || names["Reader"].LastIP != "192.0.2.7" {
+		t.Fatal("a reader lost its own connection details")
+	}
+
+	agents, err = list(courier, "personal")
+	if err != nil || len(agents) != 1 || agents[0].Name != "Courier" {
+		t.Fatalf("an agent without read access saw other agents: %+v, %v", agents, err)
+	}
+	if _, err := list(reader, "other"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a reader listed a workspace it was not granted: %v", err)
+	}
+}
+
 func TestNativeLoopbackAuthorizationBindsTheEphemeralRedirect(t *testing.T) {
 	f := newFixture(t)
 	const registered = "http://127.0.0.1:8765/callback?mode=oauth"
